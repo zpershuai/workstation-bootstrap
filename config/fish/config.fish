@@ -2,6 +2,8 @@
 
 # 光标与按键模式配置
 fish_vi_key_bindings
+# 先取消 fish vi 默认的 ctrl-a 绑定 (fish_vi_inc)
+bind --preset -e ctrl-a
 # Keep common readline-style navigation in vi mode.
 bind -M insert \ca beginning-of-line
 bind -M insert \ce end-of-line
