@@ -18,6 +18,7 @@ case "${OS_NAME}" in
     run_module "${ROOT_DIR}/scripts/mac/00_prereq.sh"
     run_module "${ROOT_DIR}/scripts/mac/05_fonts.sh"
     run_module "${ROOT_DIR}/scripts/mac/10_brew.sh"
+    run_module "${ROOT_DIR}/scripts/mac/15_terminal.sh"
     run_module "${ROOT_DIR}/scripts/mac/20_npm.sh"
     run_module "${ROOT_DIR}/scripts/mac/25_repos.sh"
     run_module "${ROOT_DIR}/scripts/mac/30_dotfiles.sh"

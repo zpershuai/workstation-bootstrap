@@ -13,7 +13,7 @@
 I already have a working macOS setup. The problem is that my configuration is scattered across:
 
 1. Homebrew installed packages (CLI tools + GUI apps via cask)
-2. Global npm tools (e.g., codex / gemini cli and other developer utilities)
+2. Global npm tools (Codex and OpenSpec)
 3. Core dev trio: **fish + tmux + neovim**
 4. Dotfiles and configs distributed in different places
 5. Some configs are **their own Git repos** (e.g., `~/.config/nvim` might be managed elsewhere)
@@ -46,7 +46,7 @@ Setup is split into modules:
    Copy fonts from `misc/fonts/` into `~/Library/Fonts`.
 4. **Install software**  
    - `brew bundle` from `brew/Brewfile`
-   - Includes `fish`, `starship`, `yazi`, and common preview/search dependencies (`chafa`, `sevenzip`, `fzf`, `zoxide`, `jq`)
+   - Install Herdr separately when missing. Keep existing standalone installations.
    - `npm install -g` from `npm/packages.txt`
 5. **External config repos**  
    Manifest-driven clone/pull from `repos/repos.lock`.
@@ -73,6 +73,7 @@ backup_test.sh           # move managed dotfiles to backup for testing
 checkhealth.sh           # verify links and setup state
 dotfiles_only.sh         # run check_env + repos + dotfiles
 10_brew.sh
+15_terminal.sh          # Herdr and optional logo-ls
 20_npm.sh
 25_repos.sh            # clone/pull external config repos (manifest-driven)
 30_dotfiles.sh
@@ -89,14 +90,15 @@ Brewfile
 
 npm/
 packages.txt
+claude.txt               # optional Claude Code
 
 repos/
 repos.lock               # external git repos manifest (url + dest + ref)
 
 config/
-zsh/zshrc
-zsh/zprofile
 fish/config.fish
+ghostty/config
+herdr/config.toml
 starship.toml
 tmux/tmux.conf
 git/gitconfig
@@ -138,7 +140,23 @@ Primary interactive shell is `fish`, with `starship` as the prompt.
 chsh -s "$(command -v fish)"
 ```
 
-Legacy `zsh` config remains in-repo as a fallback for tools that still expect `~/.zshrc` or `~/.zprofile`.
+Fish initializes fzf directly. Setup leaves Zsh files and Oh My Zsh plugins untouched. Existing links can continue to use `config/zsh/` and `config/fzf/fzf.zsh`. Some helper scripts still use the system `/bin/zsh`.
+
+### Default and optional software
+
+The Brewfile lists direct dependencies. Homebrew resolves supporting libraries. The font installer uses the bundled SauceCodePro font for Ghostty and Herdr. The terminal module checks for an existing [Herdr CLI](https://herdr.dev/tui/docs/install/) and, on Apple silicon, [Herdr Desktop](https://formulae.brew.sh/cask/herdr-app) before installing either one. Desktop settings and plugins stay local.
+
+Use `DRY_RUN=1 ./setup.sh` to preview the plan without installing software, contacting remotes or changing links. Run `bash scripts/mac/check_env.sh` separately for live authentication checks.
+
+| Option | How to enable |
+| --- | --- |
+| Claude Code and the external Claude configuration | `WITH_CLAUDE=1 ./setup.sh` and `WITH_CLAUDE=1 bash scripts/mac/checkhealth.sh` |
+| logo-ls from the third-party canta2899/tap | `WITH_LOGO_LS=1 bash scripts/mac/15_terminal.sh`. The wrapper uses `/bin/ls` when logo-ls is absent. |
+| Yazi with preview and archive tools | `brew install yazi chafa sevenzip` then `bash scripts/mac/30_dotfiles.sh` |
+| htop for the Neovim shortcut | `brew install htop` |
+| Motrix | `brew install --cask motrix` |
+
+The npm module keeps an executable `~/.local/bin/openspec` if present. Otherwise it installs `@fission-ai/openspec`. Existing software stays installed when removed from the default manifests.
 
 ### Manifest format (example)
 `repos/repos.lock`:
@@ -168,13 +186,14 @@ Run pieces
 bash scripts/mac/check_env.sh
 bash scripts/mac/05_fonts.sh
 bash scripts/mac/10_brew.sh
-bash scripts/mac/backup_test.sh
+bash scripts/mac/15_terminal.sh
+bash scripts/mac/20_npm.sh
 bash scripts/mac/checkhealth.sh
 bash scripts/mac/dotfiles_only.sh
 bash scripts/mac/25_repos.sh
 bash scripts/mac/30_dotfiles.sh
 
-`bash scripts/mac/10_brew.sh` syncs `brew/Brewfile`: it installs missing dependencies and upgrades outdated Homebrew-managed formulae/casks. To remove packages no longer present in `brew/Brewfile`, run `brew bundle cleanup --file brew/Brewfile --force`.
+Check installed packages with `brew bundle check --file=brew/Brewfile --no-upgrade`. The Brewfile covers the baseline only. Forced bundle cleanup can remove optional software, separately installed Herdr packages and project toolchains.
 
 ⸻
 
@@ -212,8 +231,8 @@ Design principles
 Shell layout
 	•	~/.config/fish -> config/fish (primary interactive shell config)
 	•	~/.config/starship.toml: symlink to config/starship.toml
-	•	~/.zshrc: symlink to config/zsh/zshrc (legacy fallback)
-	•	~/.zprofile: symlink to config/zsh/zprofile (legacy login-shell fallback)
+	•	~/.config/ghostty -> config/ghostty
+	•	~/.config/herdr/config.toml -> config/herdr/config.toml
 	•	~/.tmux.conf: symlink to config/tmux/tmux.conf (repo-managed tmux entrypoint)
 	•	config/tmux/tmux.conf sources ~/.tmux/.tmux.conf from the external tmux repo, then applies local overrides like the default shell
 	•	Ghostty starts fish explicitly; run `chsh -s "$(command -v fish)"` to make other login-shell consumers default to fish too
@@ -224,7 +243,7 @@ Git config
 	•	Repo dotfiles are non-hidden (no leading dot); setup links them to hidden paths in $HOME
 
 Yazi config
-	•	~/.config/yazi -> config/yazi (managed by this repo)
+	•	~/.config/yazi -> config/yazi when yazi is installed
 	•	Default behavior is tuned for coding workflows: show hidden files, natural sort, larger preview pane
 	•	Text/code files open in `$EDITOR` (default `nvim`)
 
@@ -246,7 +265,7 @@ Safety & secrets
 	•	API keys, tokens, private SSH keys, personal certificates
 	•	Prefer:
 	•	~/.config/secrets/env (ignored by git)
-	•	source it from .zshrc if exists
+	•	Fish loads this file when present via `load_posix_env`
 
 ⸻
 

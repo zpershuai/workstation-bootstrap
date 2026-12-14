@@ -1,8 +1,7 @@
-#!/bin/bash
-if [[ "$*" == *"-f"* ]]; then
-    /bin/ls "$@"
-elif [[ "$*" == *"-F"* ]]; then
-    /bin/ls "$@"
-else
-    /usr/local/bin/logo-ls "$@"
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$*" == *"-f"* || "$*" == *"-F"* ]] || ! command -v logo-ls >/dev/null 2>&1; then
+  exec /bin/ls "$@"
 fi
+exec logo-ls "$@"

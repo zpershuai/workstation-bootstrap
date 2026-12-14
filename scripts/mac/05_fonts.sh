@@ -18,4 +18,4 @@ if [[ -f "${FONT_DEST_DIR}/$(basename "${FONT_SRC}")" ]]; then
 fi
 
 log "Installing font: $(basename "${FONT_SRC}")"
-cp "${FONT_SRC}" "${FONT_DEST_DIR}/"
+run_or_preview cp "${FONT_SRC}" "${FONT_DEST_DIR}/"

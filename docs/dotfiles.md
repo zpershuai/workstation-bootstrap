@@ -4,7 +4,7 @@ This document inventories dotfiles and config directories found in the current h
 
 ## Top-level dotfiles (home)
 
-- `~/.zshrc` / `~/.zprofile`: legacy zsh runtime and login configuration kept as fallback.
+- Setup leaves `~/.zshrc`, `~/.zprofile`, `~/.oh-my-zsh/` and `~/.config/fzf/fzf.zsh` untouched. Fish initializes fzf directly.
 - `~/.config/fish/`: primary interactive shell configuration.
 - `~/.config/starship.toml`: shared prompt configuration for fish.
 - `~/.tmux.conf`: repo-managed tmux entrypoint that layers local overrides on top of the external tmux repo.
@@ -18,7 +18,7 @@ This document inventories dotfiles and config directories found in the current h
 - `~/.local/`: user-local data and binaries (tool-specific).
 - `~/.dotfiles/`: existing dotfiles repo or staging directory.
 - `~/.codex/`: Codex CLI data/config.
-- `~/.claude*`: Claude CLI config/memory (`.claude`, `.claude-mem`, `.claude.json`).
+- `~/.claude` links to the external configuration only with `WITH_CLAUDE=1`. Existing local Claude data stays untouched by default.
 - `~/.supermaven/`: Supermaven config/cache.
 - `~/.cc-switch/`: CC Switch app data.
 - `~/.sogouinput/`: Sogou Input method data.
@@ -30,7 +30,8 @@ This document inventories dotfiles and config directories found in the current h
 
 - `~/.config/karabiner/`: Karabiner-Elements rules and profiles.
 - `~/.config/nvim/`: Neovim configuration.
-- `~/.config/uv/`: uv (Python tool) settings.
+- `~/.config/uv/` remains local. The Brewfile installs uv.
+- `~/.config/yazi/` links to the repo when Yazi is installed.
 
 ## Git-backed dotfiles/configs
 
@@ -42,6 +43,8 @@ These dotfile directories are Git repositories. If the remote repo name starts w
 
 - Prefer moving shell/editor configs into `config/` and symlinking via `scripts/mac/30_dotfiles.sh`.
 - Ghostty starts fish explicitly from `config/ghostty/config`.
+- `~/.config/herdr/config.toml` links to `config/herdr/config.toml`. Sessions, logs, sockets and plugins stay local. The clipboard shortcuts depend on the clipboard bridge plugin.
+- Herdr TUI uses its host terminal’s font. Herdr Desktop keeps its terminal font in the separate `~/.config/herdr-app/settings.json` repository.
 - `~/.tmux.conf` should stay linked to `config/tmux/tmux.conf`, which sources `~/.tmux/.tmux.conf` before applying repo-local overrides.
 - Keep secrets and private keys out of git (SSH keys, tokens, API keys).
 - Cache/history directories should stay local and untracked.

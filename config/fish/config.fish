@@ -23,7 +23,6 @@ set -gx VISUAL nvim
 set -gx EDITOR nvim
 set -gx LESSCHARSET utf-8
 set -gx XDG_CONFIG_HOME $HOME/.config
-set -gx CLAUDE_CODE_AUTO_UPDATER_DISABLED 1
 set -gx DISABLE_AUTOUPDATER 1
 set -gx BUN_INSTALL $HOME/.bun
 
@@ -32,7 +31,8 @@ function load_posix_env --argument-names file_path
     return
   end
 
-  bash -lc "source \"$file_path\" >/dev/null 2>&1; env" 2>/dev/null | while read -l line
+  # Values such as FZF_DEFAULT_OPTS can span multiple lines.
+  bash -lc 'source "$1" >/dev/null 2>&1; env -0' bash "$file_path" 2>/dev/null | while read -lz line
     set -l kv (string split -m 1 = -- $line)
     if test (count $kv) -ne 2
       continue
@@ -40,6 +40,7 @@ function load_posix_env --argument-names file_path
 
     set -l key $kv[1]
     set -l value $kv[2]
+    string match -qr '^[A-Za-z_][A-Za-z0-9_]*$' -- "$key"; or continue
 
     switch $key
       case PWD SHLVL _ fish_pid hostname history
@@ -64,11 +65,8 @@ end
 fish_add_path --move --path \
   $HOME/.dotfiles/bin \
   $HOME/.local/bin \
-  /opt/homebrew/opt/openjdk/bin \
   /opt/homebrew/opt/node/bin \
-  $BUN_INSTALL/bin \
-  /Users/perry/.antigravity/antigravity/bin \
-  /Users/perry/.openclaw-wrapper/bin
+  $BUN_INSTALL/bin
 
 if test -f $HOME/.mtl-cli/bin/mtl-activate
   load_posix_env $HOME/.mtl-cli/bin/mtl-activate
@@ -183,6 +181,10 @@ function mkdir_date
 end
 
 function y
+  if not command -q yazi
+    echo 'Yazi is optional. Install with brew install yazi chafa sevenzip' >&2
+    return 1
+  end
   set -l tmp (mktemp -t yazi-cwd.XXXXXX)
   command yazi $argv --cwd-file=$tmp
   if test -f $tmp
@@ -210,3 +212,14 @@ end
 # Ctrl-C: cancel current line and show new prompt on next line (like bash)
 # Must clear commandline first to avoid ^C⏎ artifacts
 bind \cc 'commandline ""; echo ""; commandline -f repaint'
+
+# Added by OrbStack: command-line tools and integration
+if test -f ~/.orbstack/shell/init2.fish
+  source ~/.orbstack/shell/init2.fish
+end
+
+fish_add_path -p -m --path $HOME/.qoder/entry
+if command -q qoder
+  alias qoder "qoder --permission-mode auto"
+  alias qodercli "qoder --permission-mode auto"
+end

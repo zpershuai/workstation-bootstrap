@@ -1,4 +1,2 @@
-@anthropic-ai/claude-code@latest
-@google/gemini-cli@latest
 @openai/codex@latest
-openspec@latest
+@fission-ai/openspec@latest

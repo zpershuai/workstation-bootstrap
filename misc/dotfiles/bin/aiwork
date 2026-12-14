@@ -2,7 +2,7 @@
 
 # aiwork: create tmux session/window with codex, claude/opencode, and lazygit
 # Usage: aiwork [--opencode|-o]
-#   Default: pane 1 runs 'claude'
+#   Default: pane 1 runs 'claude' when available, otherwise a shell
 #   --opencode or -o: pane 1 runs 'opencode'
 
 local parent child name pane_count ai_cmd
@@ -14,6 +14,8 @@ name="${parent}-${child}"
 ai_cmd="claude"
 if [[ "${1:-}" == "--opencode" ]] || [[ "${1:-}" == "-o" ]]; then
   ai_cmd="opencode"
+elif ! command -v claude >/dev/null 2>&1; then
+  ai_cmd=""
 fi
 
 if [[ -n "$TMUX" ]]; then

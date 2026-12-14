@@ -27,7 +27,7 @@ bash scripts/mac/backup_test.sh # Move managed dotfiles to backup for testing
 
 To verify after running:
 ```bash
-brew bundle check               # Verify Homebrew packages
+brew bundle check --file=brew/Brewfile --no-upgrade
 command -v nvim && nvim --version
 ```
 
@@ -57,6 +57,7 @@ Modules are named with numeric prefixes (`NN_topic.sh`) to enforce execution ord
 | `00_prereq.sh` | System prerequisites (Xcode CLT, Homebrew, core tools) |
 | `05_fonts.sh` | Copy fonts from `misc/fonts/` to `~/Library/Fonts` |
 | `10_brew.sh` / `10_apt.sh` | Package manager installation and bundle |
+| `15_terminal.sh` | Herdr CLI, Herdr Desktop on Apple silicon, optional logo-ls |
 | `20_npm.sh` | Global npm packages |
 | `25_repos.sh` | External config repo synchronization |
 | `30_dotfiles.sh` | Symlink dotfiles from `config/` to home |
@@ -80,7 +81,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 ### Source-of-Truth Files
 
-- `brew/Brewfile` - Homebrew packages and casks (generate via `brew bundle dump`)
+- `brew/Brewfile` - Curated direct dependencies and casks. Keep local extras and transitive dependencies out of this list.
+- `WITH_CLAUDE=1` enables `npm/claude.txt`, the Claude repo, its symlink and health checks.
 - `npm/packages.txt` - Global npm packages (one per line, `#` for comments)
 - `repos/repos.lock` - External Git repo manifest (see below)
 - `config/` - Dotfiles stored in this repo, linked to home via `30_dotfiles.sh`
@@ -114,12 +116,12 @@ After cloning, symlinks are created separately in `30_dotfiles.sh` to point from
 
 The primary shell stack is `fish + starship`, installed via `brew/Brewfile`.
 
-Ghostty continues to use the user's login shell. To make fish the default shell after bootstrap:
+Ghostty starts fish explicitly. To make fish the default login shell after bootstrap:
 ```bash
 chsh -s "$(command -v fish)"
 ```
 
-Legacy `zsh` config remains in `config/zsh/` as a fallback path for tools or sessions that still expect it.
+Setup leaves Zsh configuration and plugins unmanaged. Keep legacy files for existing links and preserve the system `/bin/zsh` for helper scripts.
 
 ### Safety & Idempotency
 
@@ -154,6 +156,7 @@ workstation-bootstrap/
 │   │   ├── 00_prereq.sh
 │   │   ├── 05_fonts.sh
 │   │   ├── 10_brew.sh
+│   │   ├── 15_terminal.sh
 │   │   ├── 20_npm.sh
 │   │   ├── 25_repos.sh
 │   │   ├── 30_dotfiles.sh

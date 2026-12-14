@@ -6,8 +6,6 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 log "Linking dotfiles"
 
-safe_link "${ROOT_DIR}/config/zsh/zshrc" "${HOME}/.zshrc"
-safe_link "${ROOT_DIR}/config/zsh/zprofile" "${HOME}/.zprofile"
 safe_link "${ROOT_DIR}/config/shell/profile" "${HOME}/.profile"
 safe_link "${ROOT_DIR}/config/git/gitconfig" "${HOME}/.gitconfig"
 safe_link "${ROOT_DIR}/config/git/gitignore_global" "${HOME}/.gitignore_global"
@@ -17,17 +15,20 @@ safe_link "${ROOT_DIR}/config/git/gitconfig.base" "${HOME}/.config/git/.gitconfi
 
 ensure_dir "${HOME}/.config"
 safe_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
-safe_link "${ROOT_DIR}/config/fzf" "${HOME}/.config/fzf"
 safe_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
+safe_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
 safe_link "${ROOT_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
 safe_link "${ROOT_DIR}/config/karabiner" "${HOME}/.config/karabiner"
-safe_link "${ROOT_DIR}/config/uv" "${HOME}/.config/uv"
 safe_link "${ROOT_DIR}/config/lazygit" "${HOME}/.config/lazygit"
-safe_link "${ROOT_DIR}/config/yazi" "${HOME}/.config/yazi"
+if command -v yazi >/dev/null 2>&1; then
+  safe_link "${ROOT_DIR}/config/yazi" "${HOME}/.config/yazi"
+fi
 
 safe_link "${HOME}/.dotfiles.d/repos/nvim" "${HOME}/.config/nvim"
 safe_link "${HOME}/.dotfiles.d/repos/tmux" "${HOME}/.tmux"
-safe_link "${HOME}/.dotfiles.d/repos/claudecode_dotfiles" "${HOME}/.claude"
+if [[ "${WITH_CLAUDE:-0}" == "1" ]]; then
+  safe_link "${HOME}/.dotfiles.d/repos/claudecode_dotfiles" "${HOME}/.claude"
+fi
 
 # TPM (Tmux Plugin Manager)
 ensure_dir "${HOME}/.tmux/plugins"
@@ -46,12 +47,3 @@ if [[ -x "${TMUX_INSTALL}" ]]; then
 fi
 
 safe_link "${ROOT_DIR}/config/tmux/tmux.conf" "${HOME}/.tmux.conf"
-
-# Oh My Zsh third-party plugins
-ensure_dir "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins"
-
-safe_link "${HOME}/.dotfiles.d/repos/zsh-syntax-highlighting" \
-  "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting"
-
-safe_link "${HOME}/.dotfiles.d/repos/zsh-navigation-tools" \
-  "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-navigation-tools"

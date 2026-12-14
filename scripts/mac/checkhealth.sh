@@ -30,52 +30,53 @@ expect_link() {
 log "Checking dotfile links"
 expect_link "${HOME}/.dotfiles.d/repos/nvim" "${HOME}/.config/nvim"
 expect_link "${HOME}/.dotfiles.d/repos/tmux" "${HOME}/.tmux"
-expect_link "${HOME}/.dotfiles.d/repos/claudecode_dotfiles" "${HOME}/.claude"
+if [[ "${WITH_CLAUDE:-0}" == "1" ]]; then
+  expect_link "${HOME}/.dotfiles.d/repos/claudecode_dotfiles" "${HOME}/.claude"
+fi
 expect_link "${ROOT_DIR}/misc/dotfiles" "${HOME}/.dotfiles"
 expect_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
-expect_link "${ROOT_DIR}/config/fzf" "${HOME}/.config/fzf"
 expect_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
+expect_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
 expect_link "${ROOT_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
-expect_link "${ROOT_DIR}/config/yazi" "${HOME}/.config/yazi"
+if command -v yazi >/dev/null 2>&1; then
+  expect_link "${ROOT_DIR}/config/yazi" "${HOME}/.config/yazi"
+fi
 
-expect_link "${ROOT_DIR}/config/zsh/zshrc" "${HOME}/.zshrc"
-expect_link "${ROOT_DIR}/config/zsh/zprofile" "${HOME}/.zprofile"
 expect_link "${ROOT_DIR}/config/shell/profile" "${HOME}/.profile"
 expect_link "${ROOT_DIR}/config/tmux/tmux.conf" "${HOME}/.tmux.conf"
 expect_link "${ROOT_DIR}/config/git/gitconfig" "${HOME}/.gitconfig"
 expect_link "${ROOT_DIR}/config/git/gitconfig.base" "${HOME}/.config/git/.gitconfig.base"
 
 log "Checking shell runtime"
+if ! command -v herdr >/dev/null 2>&1 && [[ ! -x "${HOME}/.local/bin/herdr" ]]; then
+  warn "Missing Herdr CLI. Run bash scripts/mac/15_terminal.sh"
+fi
+if [[ "$(uname -m)" == "arm64" && ! -d "/Applications/Herdr.app" && ! -d "${HOME}/Applications/Herdr.app" ]] &&
+  ! command -v herdr-app >/dev/null 2>&1; then
+  warn "Missing Herdr Desktop. Run bash scripts/mac/15_terminal.sh"
+fi
+expect_fish_binding() {
+  local key="$1" expected="$2"
+  if grep -Fxq -- "${expected}" <<<"${fish_bindings}"; then
+    log "OK: fish ${key} binding"
+  else
+    err "fish ${key} binding mismatch"
+    errors=$((errors + 1))
+  fi
+}
+
 if command -v fish >/dev/null 2>&1; then
-  log "OK: fish present"
+  # Use the linked startup config once and let Fish report startup errors.
+  if fish_bindings="$(fish -c 'bind ctrl-c; bind -M insert ctrl-a; bind -M insert ctrl-e')"; then
+    expect_fish_binding ctrl-c "bind ctrl-c 'commandline \"\"; echo \"\"; commandline -f repaint'"
+    expect_fish_binding ctrl-a "bind -M insert ctrl-a beginning-of-line"
+    expect_fish_binding ctrl-e "bind -M insert ctrl-e end-of-line"
+  else
+    err "Failed to read fish bindings"
+    errors=$((errors + 1))
+  fi
 else
   warn "Missing fish in PATH"
-fi
-
-if command -v fish >/dev/null 2>&1; then
-  fish_ctrl_c_binding="$(fish -C "source ${ROOT_DIR}/config/fish/config.fish" -c 'bind ctrl-c' 2>/dev/null | tail -n 1 || true)"
-  if [[ "${fish_ctrl_c_binding}" == "bind ctrl-c 'commandline \"\"; echo \"\"; commandline -f repaint'" ]]; then
-    log "OK: fish ctrl-c binding clears commandline and repaints"
-  else
-    err "fish ctrl-c binding mismatch: ${fish_ctrl_c_binding:-<empty>}"
-    errors=$((errors + 1))
-  fi
-
-  fish_ctrl_a_binding="$(fish -C "source ${ROOT_DIR}/config/fish/config.fish" -c 'bind -M insert ctrl-a' 2>/dev/null | tail -n 1 || true)"
-  if [[ "${fish_ctrl_a_binding}" == "bind -M insert ctrl-a beginning-of-line" ]]; then
-    log "OK: fish ctrl-a binding moves to beginning of line"
-  else
-    err "fish ctrl-a binding mismatch: ${fish_ctrl_a_binding:-<empty>}"
-    errors=$((errors + 1))
-  fi
-
-  fish_ctrl_e_binding="$(fish -C "source ${ROOT_DIR}/config/fish/config.fish" -c 'bind -M insert ctrl-e' 2>/dev/null | tail -n 1 || true)"
-  if [[ "${fish_ctrl_e_binding}" == "bind -M insert ctrl-e end-of-line" ]]; then
-    log "OK: fish ctrl-e binding moves to end of line"
-  else
-    err "fish ctrl-e binding mismatch: ${fish_ctrl_e_binding:-<empty>}"
-    errors=$((errors + 1))
-  fi
 fi
 
 if command -v starship >/dev/null 2>&1; then
@@ -96,7 +97,11 @@ else
 fi
 
 log "Checking external repos"
-for repo in nvim tmux claudecode_dotfiles; do
+repos=(nvim tmux tpm)
+if [[ "${WITH_CLAUDE:-0}" == "1" ]]; then
+  repos+=(claudecode_dotfiles)
+fi
+for repo in "${repos[@]}"; do
   if [[ -d "${HOME}/.dotfiles.d/repos/${repo}/.git" ]]; then
     log "OK: repo ${repo} present"
   else

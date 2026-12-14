@@ -15,6 +15,9 @@ need_cmd git
 log "Syncing external config repos"
 while read -r name url dest ref; do
   [[ -z "${name}" || "${name}" == \#* ]] && continue
+  if [[ "${name}" == "claudecode_dotfiles" && "${WITH_CLAUDE:-0}" != "1" ]]; then
+    continue
+  fi
 
   if [[ -z "${url}" || -z "${dest}" ]]; then
     die "Invalid entry: ${name} (expected: name url dest [ref])"
@@ -28,10 +31,6 @@ while read -r name url dest ref; do
   fi
 
   if is_dry_run; then
-    log "DRY_RUN: would check access to ${url}"
-    if ! git ls-remote --heads "${url}" >/dev/null 2>&1; then
-      die "DRY_RUN access check failed for ${name} (${url}). Check SSH/HTTPS auth and network."
-    fi
     if [[ -d "${dest}/.git" ]]; then
       log "DRY_RUN: would fetch/checkout/pull in ${dest}"
     else

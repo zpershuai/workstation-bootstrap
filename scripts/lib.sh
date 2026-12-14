@@ -27,6 +27,14 @@ is_dry_run() {
   [[ "${DRY_RUN}" == "1" ]]
 }
 
+run_or_preview() {
+  if is_dry_run; then
+    log "DRY_RUN: would run $*"
+  else
+    "$@"
+  fi
+}
+
 need_cmd() {
   local cmd="$1"
   if ! command -v "${cmd}" >/dev/null 2>&1; then

@@ -22,6 +22,10 @@ ensure_homebrew() {
   fi
 
   check "homebrew"
+  if [[ "${DRY_RUN:-0}" == "1" ]]; then
+    warn "DRY_RUN: would install Homebrew"
+    return 0
+  fi
   if ! command -v curl >/dev/null 2>&1; then
     error "Missing curl. Fix: xcode-select --install"
   fi
@@ -94,6 +98,11 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
   fi
 
 done < "${MANIFEST}"
+
+if [[ "${DRY_RUN:-0}" == "1" ]]; then
+  check "DRY_RUN: skipping network and authentication checks"
+  exit 0
+fi
 
 if [[ ${ssh_urls} -eq 1 ]]; then
   check "SSH keys"

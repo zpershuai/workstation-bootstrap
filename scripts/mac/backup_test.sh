@@ -9,11 +9,11 @@ log() {
 
 BACKUP_DIR="${HOME}/.dotfiles_backup/$(date +%Y%m%d-%H%M%S)"
 log "Backup dir: ${BACKUP_DIR}"
-mkdir -p "${BACKUP_DIR}"
+if [[ "${DRY_RUN:-0}" != "1" ]]; then
+  mkdir -p "${BACKUP_DIR}"
+fi
 
 paths=(
-  "${HOME}/.zshrc"
-  "${HOME}/.zprofile"
   "${HOME}/.profile"
   "${HOME}/.tmux.conf"
   "${HOME}/.gitconfig"
@@ -21,7 +21,6 @@ paths=(
   "${HOME}/.config/fish"
   "${HOME}/.config/ghostty"
   "${HOME}/.config/karabiner"
-  "${HOME}/.config/uv"
   "${HOME}/.config/nvim"
   "${HOME}/.tmux"
   "${HOME}/.dotfiles"
@@ -29,6 +28,10 @@ paths=(
 
 for p in "${paths[@]}"; do
   if [[ -e "${p}" || -L "${p}" ]]; then
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then
+      log "DRY_RUN: would move ${p} to ${BACKUP_DIR}"
+      continue
+    fi
     log "Moving ${p} -> ${BACKUP_DIR}"
     mv "${p}" "${BACKUP_DIR}/"
   else
