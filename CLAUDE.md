@@ -83,6 +83,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 - `brew/Brewfile` - Curated direct dependencies and casks. Keep local extras and transitive dependencies out of this list.
 - `WITH_CLAUDE=1` enables `npm/claude.txt`, the Claude repo, its symlink and health checks.
+- Herdr is the default workspace. `WITH_REX=1` enables Rex configuration links and their health checks. Rex plugins are installed separately.
 - `npm/packages.txt` - Global npm packages (one per line, `#` for comments)
 - `repos/repos.lock` - External Git repo manifest (see below)
 - `config/` - Dotfiles stored in this repo, linked to home via `30_dotfiles.sh`

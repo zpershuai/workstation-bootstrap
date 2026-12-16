@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# shellcheck source=../scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/lib.sh"
+cd "${ROOT_DIR}"
+TEST_HOME="$(mktemp -d)"
+trap 'rm -r "${TEST_HOME}"' EXIT
+export HOME="${TEST_HOME}" XDG_CONFIG_HOME="${TEST_HOME}/.config"
+unset WITH_REX REX_CONFIG REX_SERVER REX_CLIENT REX_BLOCK
+export DRY_RUN=0
+
+for file in scripts/mac/{30_dotfiles,31_rex,32_rex_plugins,36_rex_milo,checkhealth}.sh config/rex/workstation/openspec.sh; do
+  bash -n "${file}"
+done
+default_plan="$(DRY_RUN=1 bash scripts/mac/30_dotfiles.sh)"
+[[ "${default_plan}" == *"/herdr/config.toml"* ]] || die "Default setup skipped Herdr"
+[[ "${default_plan}" != *"/31_rex.sh"* && "${default_plan}" != *"/rex/"* ]] || die "Default setup included Rex"
+rex_plan="$(WITH_REX=1 DRY_RUN=1 bash scripts/mac/30_dotfiles.sh)"
+[[ "${rex_plan}" == *"/rex/init.lua"* && "${rex_plan}" == *"/rex/workstation"* ]] || die "Missing optional Rex links"
+[[ ! -e "${XDG_CONFIG_HOME}" ]] || die "Dry run wrote files"
+ensure_dir "${XDG_CONFIG_HOME}/rex"
+ln -s "${ROOT_DIR}/README.md" "${XDG_CONFIG_HOME}/rex/init.lua"
+bash scripts/mac/31_rex.sh
+bash scripts/mac/31_rex.sh
+[[ "$(readlink "${XDG_CONFIG_HOME}/rex/init.lua")" == "${ROOT_DIR}/config/rex/init.lua" ]]
+[[ "$(readlink "${XDG_CONFIG_HOME}/rex/workstation")" == "${ROOT_DIR}/config/rex/workstation" ]]
+[[ "$(readlink "${TEST_HOME}"/.dotfiles_backup/*/init.lua)" == "${ROOT_DIR}/README.md" ]]
+
+if command -v rex >/dev/null 2>&1; then
+  rex_bin="$(command -v rex)"
+else
+  rex_bin="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+fi
+if [[ -x "${rex_bin}" ]]; then
+  "${rex_bin}" config check --json | jq -e '
+    (.diagnostics | length == 0) and .bindings >= 90 and
+    ([.actions[].name] | contains(["ws_files", "ws_browser", "ws_openspec", "ws_agents"]))'
+fi
+if command -v luajit >/dev/null 2>&1; then
+  luajit tests/rex.lua
+else
+  lua tests/rex.lua
+fi
+log "Rex checks passed"

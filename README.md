@@ -99,6 +99,7 @@ config/
 fish/config.fish
 ghostty/config
 herdr/config.toml
+rex/
 starship.toml
 tmux/tmux.conf
 git/gitconfig
@@ -143,6 +144,8 @@ chsh -s "$(command -v fish)"
 Fish initializes fzf directly. Setup leaves Zsh files and Oh My Zsh plugins untouched. Existing links can continue to use `config/zsh/` and `config/fzf/fzf.zsh`. Some helper scripts still use the system `/bin/zsh`.
 
 ### Default and optional software
+
+Herdr is the default workspace. Setup and health checks skip [Rex](docs/rex.md) by default and leave existing Rex installations and settings untouched.
 
 The Brewfile lists direct dependencies. Homebrew resolves supporting libraries. The font installer uses the bundled SauceCodePro font for Ghostty and Herdr. The terminal module checks for an existing [Herdr CLI](https://herdr.dev/tui/docs/install/) and, on Apple silicon, [Herdr Desktop](https://formulae.brew.sh/cask/herdr-app) before installing either one. Desktop settings and plugins stay local.
 

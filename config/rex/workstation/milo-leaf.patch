@@ -1,0 +1,242 @@
+diff --git a/src/outline.rs b/src/outline.rs
+--- a/src/outline.rs
++++ b/src/outline.rs
+@@ -49,6 +49,8 @@ enum Note {
+     Tree(String),
+     StripFind,
+     Copy(&'static str),
++    #[cfg(unix)]
++    OpenError(&'static str),
+ }
+ 
+ enum NativeSelection {
+@@ -478,6 +480,8 @@ impl Outline {
+             (Some((Note::Tree(text), _)), false) => Some(text),
+             (Some((Note::StripFind, _)), true) => Some("Use / to choose a file"),
+             (Some((Note::Copy(text), _)), _) => Some(text),
++            #[cfg(unix)]
++            (Some((Note::OpenError(text), _)), _) => Some(text),
+             _ => None,
+         }
+     }
+@@ -775,6 +779,27 @@ mod tests {
+         screen
+     }
+ 
++    #[cfg(unix)]
++    #[test]
++    fn leaf_deletion_lookup_does_not_need_a_refreshed_outline() {
++        let f = project();
++        let o = open(&f);
++        fs::remove_file(f.root.join("README.md")).unwrap();
++        assert!(o.selected_file_deleted("README.md"));
++        fs::remove_file(f.root.join("notes.txt")).unwrap();
++        assert!(!o.selected_file_deleted("notes.txt"));
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn leaf_open_errors_are_visible_in_the_changes_strip() {
++        let f = project();
++        let mut o = open(&f);
++        o.note = Some((Note::OpenError("Leaf refused. Run milo view FILE."), Instant::now()));
++        let rows = draw(&mut o, 48, 5).text();
++        assert!(rows[4].contains("Run milo view FILE"), "{rows:?}");
++    }
++
+     /// Open opens nothing on Windows, so no file there is a link.
+     #[cfg(unix)]
+     #[test]
+diff --git a/src/outline/input.rs b/src/outline/input.rs
+--- a/src/outline/input.rs
++++ b/src/outline/input.rs
+@@ -253,7 +253,7 @@ impl Outline {
+         let (root, identity) = (&self.repo.root, self.root_identity);
+         let result = match choice {
+             Choice::Read if identity.is_some() && native::identity(root) == identity => {
+-                self.open_file(ClickTarget::Tree(path));
++                self.open_in_milo(&path);
+                 return;
+             }
+             Choice::Read => Err("The project folder changed"),
+@@ -480,12 +480,47 @@ impl Outline {
+         }
+     }
+ 
+-    /// Opens the reader in this pane, or replaces the floating reader in Rex.
+     fn open_file(&mut self, target: ClickTarget) {
+-        let path: &str = match &target {
++        let path = match target {
+             ClickTarget::Tree(path) => path,
+-            ClickTarget::Strip(file) => self.pending[*file].path.as_str(),
++            ClickTarget::Strip(file) => Rc::from(self.pending[file].path.as_str()),
+         };
++        #[cfg(unix)]
++        let relative = Path::new(path.as_ref());
++        #[cfg(unix)]
++        if leaf_document(relative)
++            && let Some(leaf) = std::env::var_os("MILO_LEAF")
++            && let Some(leaf) = crate::rex::leaf_reader(&self.repo.root, Path::new(&leaf))
++        {
++            let root = &self.repo.root;
++            use crate::reader::working_path::{SELECTED_FILE_MISSING, check_selected_file};
++            match check_selected_file(root, self.root_identity, relative) {
++                Err(SELECTED_FILE_MISSING) if self.selected_file_deleted(&path) => {}
++                result => {
++                    match result.and_then(|()| crate::rex::open_leaf(root, relative, &leaf)) {
++                        Ok(()) => {
++                            self.search = None;
++                            self.note = None;
++                        }
++                        Err(why) if self.painted.strip => self.note = Some((Note::OpenError(why), Instant::now())),
++                        Err(why) => self.action_result(Err(why)),
++                    }
++                    return;
++                }
++            }
++        }
++        self.open_in_milo(&path);
++    }
++
++    /// Confirm a deletion directly when the outline's snapshot has not caught up.
++    #[cfg(unix)]
++    pub(super) fn selected_file_deleted(&self, path: &str) -> bool {
++        use crate::git::Kind::Deleted;
++        self.repo.git && (self.pending.iter().any(|file| file.kind == Deleted && file.path == path)
++            || self.repo.media_kind(path, true) == Some(Deleted))
++    }
++
++    fn open_in_milo(&mut self, path: &str) {
+         match self.opener.open(&self.repo, ReadFile::Working(path)) {
+             Ok(Some(reader)) => {
+                 self.reading = Some(reader);
+@@ -504,3 +539,12 @@ impl Outline {
+         }
+     }
+ }
++
++#[cfg(unix)]
++fn leaf_document(path: &Path) -> bool {
++    const FORMATS: &[&str] = &[
++        "md", "markdown", "mdx", "pdf", "epub", "rst", "rest", "html", "htm", "xhtml", "xht",
++        "docx", "docm", "dotx", "dotm", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "xlsx", "xlsm", "xlsb", "xls", "xla", "xlam", "ods", "csv", "tsv",
++    ];
++    path.extension().is_some_and(|ext| FORMATS.iter().any(|format| ext.eq_ignore_ascii_case(format)))
++}
+diff --git a/src/reader/working_path.rs b/src/reader/working_path.rs
+--- a/src/reader/working_path.rs
++++ b/src/reader/working_path.rs
+@@ -17,6 +17,8 @@ mod windows;
+ #[cfg(windows)]
+ pub(super) use windows::{Entry, ReadTarget, Root, Stamp};
+ 
++pub(crate) const SELECTED_FILE_MISSING: &str = "The selected file no longer exists";
++
+ pub(crate) fn check_selected_file(
+     project: &Path,
+     identity: Option<(u64, u64)>,
+@@ -39,7 +41,7 @@ pub(super) fn check_file(root: &Root, project: &Path, relative: &Path) -> Result
+     let mut links = 0;
+     match root.entry(project, relative, &mut links) {
+         Ok(entry) if links == 0 && entry.is_regular() => Ok(()),
+-        Err(LookupError::Gone) => Err("The selected file no longer exists"),
++        Err(LookupError::Gone) if links == 0 => Err(SELECTED_FILE_MISSING),
+         _ => Err("Can't verify the selected file"),
+     }
+ }
+diff --git a/src/rex.rs b/src/rex.rs
+--- a/src/rex.rs
++++ b/src/rex.rs
+@@ -672,6 +672,28 @@ pub fn open(root: &Path, file: &Path, commit: Option<&str>, previous: Option<&st
+         .ok_or("Rex did not open the file.")
+ }
+ 
++#[cfg(unix)]
++pub(crate) fn leaf_reader(root: &Path, leaf: &Path) -> Option<PathBuf> {
++    let cwd = std::env::current_dir().ok()?;
++    crate::native::trusted::file(leaf, Some(root), &cwd, None)
++}
++
++#[cfg(unix)]
++pub(crate) fn open_leaf(root: &Path, relative: &Path, leaf: &Path) -> Result<(), &'static str> {
++    let target = Target::current().ok_or("Opening in Leaf needs a Rex pane")?;
++    let file = root.join(relative);
++    let path = file.to_str().ok_or("Leaf needs a UTF-8 file path")?;
++    let exe = leaf.to_str().ok_or("Leaf needs a UTF-8 executable path")?;
++    let command = format!("[{},\"open\",{}]", json(exe), json(path));
++    let name = relative.file_name().and_then(OsStr::to_str).unwrap_or("Leaf");
++    match float_reply(&target, root, name, &command, None, None).as_deref() {
++        Some(id) if exact_block(OsStr::new(id)).is_some() => Ok(()),
++        Some("missing-source") => Err("Pane gone. Run milo view FILE."),
++        Some("layer-rejected") => Err("Leaf refused. Run milo view FILE."),
++        _ => Err("Leaf unconfirmed. Run milo view FILE."),
++    }
++}
++
+ /// Opens a floating review of the patch in `patch` in the caller's tab.
+ /// `from` is shown as the name of whoever handed the patch over.
+ pub fn open_review(target: &Target, root: &Path, patch: &Path, from: Option<&str>) -> Result<(), &'static str> {
+@@ -689,6 +711,18 @@ fn float(
+     command: &str,
+     previous: Option<&str>,
+     preview_origin: Option<&str>,
++) -> Option<String> {
++    float_reply(target, root, label, command, previous, preview_origin)
++        .filter(|reply| exact_block(OsStr::new(reply)).is_some())
++}
++
++fn float_reply(
++    target: &Target,
++    root: &Path,
++    label: &str,
++    command: &str,
++    previous: Option<&str>,
++    preview_origin: Option<&str>,
+ ) -> Option<String> {
+     let previous = previous.map(json).unwrap_or_else(|| "null".into());
+     let mut args = format!(
+@@ -702,7 +736,6 @@ fn float(
+     }
+     args.push('}');
+     script(Some(target), target.selector(), include_str!("rex_reader.lua"), ["--args", &args])
+-        .filter(|reply| exact_block(OsStr::new(reply)).is_some())
+ }
+ 
+ /// Brings the floating reader in `block` to the front, named after the file it now shows.
+diff --git a/src/rex_reader.lua b/src/rex_reader.lua
+--- a/src/rex_reader.lua
++++ b/src/rex_reader.lua
+@@ -1,7 +1,11 @@
+ -- Replace a floating reader only after Rex has created its successor.
+ local a = rex.args
+-local info = rex.session.describe_block{block_id = rex.block_id}
+-if not (info and info.block and info.block.window_id) then return end
++local info, inspect_err = rex.session.describe_block{block_id = rex.block_id}
++if not (info and info.block and info.block.window_id) then
++  if inspect_err then rex.log("warn", inspect_err) end
++  print("missing-source")
++  return
++end
+ local command = a.command
+ if a.preview_origin then
+   -- Carry the originating tab and pane into a Reader, not the current focus.
+@@ -11,13 +15,17 @@ if a.preview_origin then
+   command = {"/usr/bin/env", "MILO_PREVIEW_SOURCE=" .. source, "MILO_READER_FLOAT=" .. owner}
+   for _, word in ipairs(a.command) do command[#command + 1] = word end
+ end
+-local opened = rex.session.new_layer{
++local opened, open_err = rex.session.new_layer{
+   window_id = info.block.window_id, bounds = {0.12, 0.08, 0.76, 0.84}, focus = true,
+   layout = {block = {flavor = "com.superlogical.terminal.shell", label = a.label,
+     options = {command = command, shell = "none", login = false, cwd = a.cwd}}},
+ }
+ local block = opened and opened.block_ids and opened.block_ids[1]
+-if not block then return end
++if not block then
++  if open_err then rex.log("warn", open_err) end
++  print("layer-rejected")
++  return
++end
+ if a.previous and a.previous ~= block then
+   -- The old block may already be gone, or share its layer with other blocks.
+   rex.call("block.close", {session_id = rex.session_id, block_id = a.previous})

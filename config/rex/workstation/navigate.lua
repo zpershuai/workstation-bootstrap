@@ -1,0 +1,25 @@
+local function active_window()
+  local view = rex.session.view{}
+  if not view then return end
+  for _, window in ipairs(view.windows) do
+    if window.window_id == view.active_window_id then return window end
+  end
+end
+
+return function(direction, key, block_id)
+  local process = rex.block.call("com.superlogical.terminal", "process", { block_id = block_id })
+  local name = process and process.foreground and process.foreground.name or ""
+  name = name:lower():gsub("^.*/", ""):gsub("diff$", "")
+  if name == "neovim" or name == "view" or name:match("^g?n?vim?x?$") then
+    return false
+  end
+
+  -- At an edge pass keys back to the program, except Ctrl+L (use prefix u).
+  local before = active_window()
+  if not before or before.zoomed_block_id or before.tiled_zoomed_block_id then
+    return key == "l"
+  end
+  rex.session.focus_direction{ direction = direction, wrap = false }
+  local after = active_window()
+  return key == "l" or not after or after.focused_block_id ~= before.focused_block_id
+end

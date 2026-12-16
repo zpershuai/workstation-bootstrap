@@ -37,6 +37,11 @@ expect_link "${ROOT_DIR}/misc/dotfiles" "${HOME}/.dotfiles"
 expect_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
 expect_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
 expect_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
+if [[ "${WITH_REX:-0}" == "1" ]]; then
+  rex_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/rex"
+  expect_link "${ROOT_DIR}/config/rex/init.lua" "${rex_dir}/init.lua"
+  expect_link "${ROOT_DIR}/config/rex/workstation" "${rex_dir}/workstation"
+fi
 expect_link "${ROOT_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
 if command -v yazi >/dev/null 2>&1; then
   expect_link "${ROOT_DIR}/config/yazi" "${HOME}/.config/yazi"
