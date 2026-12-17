@@ -43,9 +43,9 @@ These dotfile directories are Git repositories. If the remote repo name starts w
 
 - Prefer moving shell/editor configs into `config/` and symlinking via `scripts/mac/30_dotfiles.sh`.
 - Ghostty starts fish explicitly from `config/ghostty/config`.
-- `~/.config/herdr/config.toml` links to `config/herdr/config.toml`. Sessions, logs, sockets and plugins stay local. The clipboard shortcuts depend on the clipboard bridge plugin.
+- With `WITH_HERDR=1`, `~/.config/herdr/config.toml` links to `config/herdr/config.toml`. Sessions, logs, sockets and plugins stay local. The clipboard shortcuts depend on the clipboard bridge plugin.
 - Herdr TUI uses its host terminal’s font. Herdr Desktop keeps its terminal font in the separate `~/.config/herdr-app/settings.json` repository.
-- Setup and health checks skip [Rex](rex.md) by default. Set `WITH_REX=1` to manage the `init.lua` and `workstation/` links under `$XDG_CONFIG_HOME/rex` (normally `~/.config/rex`). Plugins require a separate install.
+- Setup and health checks manage [Rex](rex.md) `init.lua` and `workstation/` links under `$XDG_CONFIG_HOME/rex` (normally `~/.config/rex`) by default. Set `WITH_REX=0` to skip them. Rex.app and plugins require a separate install.
 - `~/.tmux.conf` should stay linked to `config/tmux/tmux.conf`, which sources `~/.tmux/.tmux.conf` before applying repo-local overrides.
 - Keep secrets and private keys out of git (SSH keys, tokens, API keys).
 - Cache/history directories should stay local and untracked.

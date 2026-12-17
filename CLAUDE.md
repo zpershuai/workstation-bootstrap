@@ -57,7 +57,7 @@ Modules are named with numeric prefixes (`NN_topic.sh`) to enforce execution ord
 | `00_prereq.sh` | System prerequisites (Xcode CLT, Homebrew, core tools) |
 | `05_fonts.sh` | Copy fonts from `misc/fonts/` to `~/Library/Fonts` |
 | `10_brew.sh` / `10_apt.sh` | Package manager installation and bundle |
-| `15_terminal.sh` | Herdr CLI, Herdr Desktop on Apple silicon, optional logo-ls |
+| `15_terminal.sh` | Optional Herdr CLI, Herdr Desktop on Apple silicon, and logo-ls |
 | `20_npm.sh` | Global npm packages |
 | `25_repos.sh` | External config repo synchronization |
 | `30_dotfiles.sh` | Symlink dotfiles from `config/` to home |
@@ -83,7 +83,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 - `brew/Brewfile` - Curated direct dependencies and casks. Keep local extras and transitive dependencies out of this list.
 - `WITH_CLAUDE=1` enables `npm/claude.txt`, the Claude repo, its symlink and health checks.
-- Herdr is the default workspace. `WITH_REX=1` enables Rex configuration links and their health checks. Rex plugins are installed separately.
+- Rex configuration links and their health checks run by default; `WITH_REX=0` skips them. Rex.app and plugins are installed separately. `WITH_HERDR=1` enables Herdr installation, configuration and health checks.
 - `npm/packages.txt` - Global npm packages (one per line, `#` for comments)
 - `repos/repos.lock` - External Git repo manifest (see below)
 - `config/` - Dotfiles stored in this repo, linked to home via `30_dotfiles.sh`

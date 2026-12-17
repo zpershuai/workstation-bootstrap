@@ -14,7 +14,7 @@ bash scripts/mac/31_rex.sh --plugins
 
 The standalone script finds the Rex CLI inside Rex.app when it is missing from PATH. It requires jq. The plugin install also uses Git, curl, shasum, Python 3, npm and Node 22 or newer. Use `--apply` instead of `--plugins` for the local configuration without downloading tools. Existing conflicting files are moved to `~/.dotfiles_backup/<timestamp>/`.
 
-The default bootstrap uses Herdr and skips Rex. Use `WITH_REX=1 ./setup.sh` to include Rex configuration links. Install Rex.app and any plugins separately.
+Bootstrap links the Rex configuration by default and backs up conflicting files before replacing them. Use `WITH_REX=0 ./setup.sh` to leave existing Rex configuration untouched. Install Rex.app and any plugins separately.
 
 When one Mac client accepts remote actions, activation selects SauceCodePro Nerd Font at 16 pt, dark appearance, ligatures off and copy on selection off. If Remote Control is off or several clients are connected, press Cmd+Shift+P in Rex and choose **Apply Herdr font and dark appearance**. The configuration and plugins load independently of Remote Control.
 
@@ -73,6 +73,6 @@ For the numbered top tabs, choose **Settings → Interface → Toolbar → Toolb
 
 ## Checks and rollback
 
-Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `WITH_REX=1 bash scripts/mac/checkhealth.sh` after deployment to verify the links.
+Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `bash scripts/mac/checkhealth.sh` after deployment to verify the links.
 
 To roll back, close tool panes, stop the optional tracker if enabled, unlink only the managed `init.lua` and `workstation` symlinks, and restore any originals from the timestamped backup. Reload from Rex's command palette. Mac appearance settings persist independently and can be changed in Settings.

@@ -46,7 +46,7 @@ Setup is split into modules:
    Copy fonts from `misc/fonts/` into `~/Library/Fonts`.
 4. **Install software**  
    - `brew bundle` from `brew/Brewfile`
-   - Install Herdr separately when missing. Keep existing standalone installations.
+   - With `WITH_HERDR=1`, install Herdr when missing. Keep existing standalone installations.
    - `npm install -g` from `npm/packages.txt`
 5. **External config repos**  
    Manifest-driven clone/pull from `repos/repos.lock`.
@@ -73,7 +73,7 @@ backup_test.sh           # move managed dotfiles to backup for testing
 checkhealth.sh           # verify links and setup state
 dotfiles_only.sh         # run check_env + repos + dotfiles
 10_brew.sh
-15_terminal.sh          # Herdr and optional logo-ls
+15_terminal.sh          # optional Herdr and logo-ls installs
 20_npm.sh
 25_repos.sh            # clone/pull external config repos (manifest-driven)
 30_dotfiles.sh
@@ -145,7 +145,7 @@ Fish initializes fzf directly. Setup leaves Zsh files and Oh My Zsh plugins unto
 
 ### Default and optional software
 
-Herdr is the default workspace. Setup and health checks skip [Rex](docs/rex.md) by default and leave existing Rex installations and settings untouched.
+[Rex](docs/rex.md) is the default workspace: setup links its configuration and health checks verify the links. Setup backs up conflicting Rex configuration before linking it; `WITH_REX=0` leaves it untouched. Install Rex.app and any plugins separately. Setup and health checks skip Herdr by default without removing existing Herdr apps or settings. For a Herdr-only setup, use `WITH_HERDR=1 WITH_REX=0 ./setup.sh`.
 
 The Brewfile lists direct dependencies. Homebrew resolves supporting libraries. The font installer uses the bundled SauceCodePro font for Ghostty and Herdr. The terminal module checks for an existing [Herdr CLI](https://herdr.dev/tui/docs/install/) and, on Apple silicon, [Herdr Desktop](https://formulae.brew.sh/cask/herdr-app) before installing either one. Desktop settings and plugins stay local.
 
@@ -235,7 +235,7 @@ Shell layout
 	•	~/.config/fish -> config/fish (primary interactive shell config)
 	•	~/.config/starship.toml: symlink to config/starship.toml
 	•	~/.config/ghostty -> config/ghostty
-	•	~/.config/herdr/config.toml -> config/herdr/config.toml
+	•	~/.config/herdr/config.toml -> config/herdr/config.toml (only with WITH_HERDR=1)
 	•	~/.tmux.conf: symlink to config/tmux/tmux.conf (repo-managed tmux entrypoint)
 	•	config/tmux/tmux.conf sources ~/.tmux/.tmux.conf from the external tmux repo, then applies local overrides like the default shell
 	•	Ghostty starts fish explicitly; run `chsh -s "$(command -v fish)"` to make other login-shell consumers default to fish too

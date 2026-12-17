@@ -16,8 +16,10 @@ safe_link "${ROOT_DIR}/config/git/gitconfig.base" "${HOME}/.config/git/.gitconfi
 ensure_dir "${HOME}/.config"
 safe_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
 safe_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
-safe_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
-if [[ "${WITH_REX:-0}" == "1" ]]; then
+if [[ "${WITH_HERDR:-0}" == "1" ]]; then
+  safe_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
+fi
+if [[ "${WITH_REX:-1}" == "1" ]]; then
   run_module "${ROOT_DIR}/scripts/mac/31_rex.sh"
 fi
 safe_link "${ROOT_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
