@@ -29,7 +29,8 @@ Press Ctrl+Q, release it, then press the second key. Ctrl+B stays available to t
 | `v` or `%`, `b` or `"` | Split right or down |
 | `h j k l` or arrow keys | Focus a pane without wrapping |
 | `x` | Close the focused pane, or close the tab if it has only one pane |
-| `z`, `[`, `u` | Zoom, native copy mode, send Ctrl+L |
+| `z`, `[` | Zoom, native copy mode |
+| `u` | Clear the focused terminal's screen and scrollback, keeping the current line |
 | `a` or Ctrl+Q | Forward Ctrl+Q |
 | `s` | Rex Change Session across hosts; Cmd+K does the same |
 | `J`, `K`, `t` | Next workspace, previous workspace, toggle Rex sidebar |

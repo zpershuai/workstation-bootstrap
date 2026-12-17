@@ -14,7 +14,7 @@ return function(direction, key, block_id)
     return false
   end
 
-  -- At an edge pass keys back to the program, except Ctrl+L (use prefix u).
+  -- At an edge pass keys back to the program, except Ctrl+L.
   local before = active_window()
   if not before or before.zoomed_block_id or before.tiled_zoomed_block_id then
     return key == "l"
