@@ -5,3 +5,9 @@ GRTAGS
 .DS_Store
 .editorconfig
 safelink
+.opencode/memory/
+.agents/
+.kimi-code/
+.opencode/
+.qoder/
+.cursor/

@@ -4,7 +4,18 @@
       "Bash(ping:*)",
       "Bash(nslookup:*)",
       "Bash(getent hosts:*)",
-      "Bash(~/.ssh/config:*)"
+      "Bash(~/.ssh/config:*)",
+      "WebFetch(domain:github.com)",
+      "Bash(command -v mo)",
+      "Bash(mo clean:*)",
+      "Read(//Users/perry/.local/share/fish/**)",
+      "Bash(defaults read *)",
+      "Bash(ghostty +list-actions)",
+      "Bash(ghostty +list-keybinds)",
+      "mcp__plugin_context7_context7__resolve-library-id",
+      "Bash(bash scripts/mac/30_dotfiles.sh)",
+      "Bash(lazygit:*)",
+      "mcp__plugin_context7_context7__query-docs"
     ]
   }
 }

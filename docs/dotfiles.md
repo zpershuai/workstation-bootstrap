@@ -5,7 +5,7 @@ This document inventories dotfiles and config directories found in the current h
 ## Top-level dotfiles (home)
 
 - Setup leaves `~/.zshrc`, `~/.zprofile`, `~/.oh-my-zsh/` and `~/.config/fzf/fzf.zsh` untouched. Fish initializes fzf directly.
-- `~/.config/fish/`: primary interactive shell configuration.
+- `~/.config/fish/`: primary interactive shell configuration. `fish_plugins` lists optional plugins; installed plugin files and `fish_variables` remain local.
 - `~/.config/starship.toml`: shared prompt configuration for fish.
 - `~/.tmux.conf`: repo-managed tmux entrypoint that layers local overrides on top of the external tmux repo.
 - `~/.tmux/`: external tmux configuration repo and plugin data.
@@ -17,7 +17,7 @@ This document inventories dotfiles and config directories found in the current h
 - `~/.cache/`: general application caches (usually not tracked).
 - `~/.local/`: user-local data and binaries (tool-specific).
 - `~/.dotfiles/`: existing dotfiles repo or staging directory.
-- `~/.codex/`: Codex CLI data/config.
+- Codex keeps its data and configuration in `~/.codex/` or `$CODEX_HOME`. The default setup leaves these files untouched. To preview automatic approval review, run `DRY_RUN=1 bash scripts/mac/34_codex_permissions.sh`. Run it without `DRY_RUN=1` to back up the existing config and enable `on-request` with `auto_review` and the `workspace-write` sandbox. New sessions can request review for protected Git writes. Review can still deny a request.
 - `~/.claude` links to the external configuration only with `WITH_CLAUDE=1`. Existing local Claude data stays untouched by default.
 - `~/.supermaven/`: Supermaven config/cache.
 - `~/.cc-switch/`: CC Switch app data.

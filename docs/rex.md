@@ -43,7 +43,9 @@ Press Ctrl+Q, release it, then press the second key. Ctrl+B stays available to t
 | `g`, `o` | Changes or OpenSpec in the same right sidebar |
 | `O` | Floating OpenSpec browser |
 
-Ctrl+H/J/K/L goes to Vim or Neovim when it runs in the foreground. Otherwise it navigates Rex and passes unmatched keys back to the terminal except Ctrl+L. Cmd+N creates a named workspace. Ctrl+1–9 switches workspaces. Cmd+1–9 switches tabs. Cmd+[ and Cmd+] cycle through coding agents across workspaces on the local server, or within the current workspace when connected to a remote host. Cmd+Shift+Left/Right navigates focus history. Cmd+Option+O opens the floating OpenSpec view.
+When the managed Neovim runs directly in a Rex pane, Ctrl+H/J/K/L in Normal mode moves to a Neovim split first, then to a Rex pane at the edge. Rex passes these keys through when Vim or Neovim runs in the foreground. For other programs, Rex moves to the adjacent pane and passes unmatched keys back to the terminal except Ctrl+L. Use Cmd+Option+Arrow to move directly between Rex panes.
+
+Cmd+N creates a named workspace. Ctrl+1–9 switches workspaces. Cmd+1–9 switches tabs. Cmd+[ and Cmd+] cycle through coding agents across workspaces on the local server, or within the current workspace when connected to a remote host. Cmd+Shift+Left/Right navigates focus history. Cmd+Option+O opens the floating OpenSpec view.
 
 Rex has no Prompts panel on **Ctrl+Q then i**. Use **Cmd+Shift+Up/Down** to jump between marked shell prompts in the focused pane.
 

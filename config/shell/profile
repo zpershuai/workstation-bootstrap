@@ -3,3 +3,18 @@
 if [ -f "${HOME}/.config/secrets/env" ]; then
   . "${HOME}/.config/secrets/env"
 fi
+
+export NVM_DIR="$HOME/.config/nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
+. "$HOME/.cargo/env"
+
+
+# >>> cli-hub install (managed) >>>
+. "$HOME/.cli-hub/env"
+# <<< cli-hub install (managed) <<<
+
+# VoiceStudio terminal command
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac

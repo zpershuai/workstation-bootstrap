@@ -54,3 +54,6 @@ export DISABLE_AUTOUPDATER=1
 # Added by Antigravity
 export PATH="/Users/perry/.antigravity/antigravity/bin:$PATH"
 export PATH="/Users/perry/.openclaw-wrapper/bin:$PATH"
+
+# OpenClaw Enterprise PATH (added by installer)
+export PATH="$HOME/.openclaw-bundle/wrapper:$PATH"

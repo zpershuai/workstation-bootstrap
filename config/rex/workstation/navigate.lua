@@ -6,6 +6,18 @@ local function active_window()
   end
 end
 
+rex.action{
+  name = "ws_focus_from_pane", title = "Focus Rex pane from terminal", category = "Workstation",
+  args = { direction = "string" },
+  run = function(ctx, args)
+    local window = active_window()
+    if not window or not ctx.block_id or window.focused_block_id ~= ctx.block_id or
+      window.zoomed_block_id or window.tiled_zoomed_block_id then return end
+    local _, err = rex.session.focus_direction{ direction = args.direction, wrap = false }
+    if err then error(err, 0) end
+  end,
+}
+
 return function(direction, key, block_id)
   local process = rex.block.call("com.superlogical.terminal", "process", { block_id = block_id })
   local name = process and process.foreground and process.foreground.name or ""

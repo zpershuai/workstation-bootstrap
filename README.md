@@ -77,6 +77,10 @@ dotfiles_only.sh         # run check_env + repos + dotfiles
 20_npm.sh
 25_repos.sh            # clone/pull external config repos (manifest-driven)
 30_dotfiles.sh
+31_rex.sh              # Rex configuration and standalone activation
+32_rex_plugins.sh      # optional dependencies invoked by 31_rex.sh
+33_herdr_browser.sh    # optional Herdr Desktop Leaf WebKit and Chrome dialog
+35_herdr_leaf.sh       # optional Leaf menu in the Herdr Desktop tab bar
 40_macos_defaults.sh   # optional: system defaults
 ubuntu/                   # reserved for future
 00_prereq.sh
@@ -154,12 +158,31 @@ Use `DRY_RUN=1 ./setup.sh` to preview the plan without installing software, cont
 | Option | How to enable |
 | --- | --- |
 | Claude Code and the external Claude configuration | `WITH_CLAUDE=1 ./setup.sh` and `WITH_CLAUDE=1 bash scripts/mac/checkhealth.sh` |
+| Herdr installation, configuration and health checks | `WITH_HERDR=1 ./setup.sh` and `WITH_HERDR=1 bash scripts/mac/checkhealth.sh` |
+| Skip Rex configuration and health checks | `WITH_REX=0 ./setup.sh` and `WITH_REX=0 bash scripts/mac/checkhealth.sh` |
+| Herdr Desktop Leaf menu | With Leaf installed and the personal `main-agent-ids` layout active, run `bash scripts/mac/33_herdr_browser.sh` if the browser dialog is missing, then `bash scripts/mac/35_herdr_leaf.sh`. |
+| Codex automatic approval review | `bash scripts/mac/34_codex_permissions.sh` updates an existing local Codex config. Start a new session after it runs. |
 | logo-ls from the third-party canta2899/tap | `WITH_LOGO_LS=1 bash scripts/mac/15_terminal.sh`. The wrapper uses `/bin/ls` when logo-ls is absent. |
 | Yazi with preview and archive tools | `brew install yazi chafa sevenzip` then `bash scripts/mac/30_dotfiles.sh` |
 | htop for the Neovim shortcut | `brew install htop` |
 | Motrix | `brew install --cask motrix` |
 
+In Herdr Desktop, press Ctrl+Q then w to enter a port or URL. Enter opens Leaf WebKit on the right. The launcher queries Kitty graphics before starting Leaf so Herdr has time to respond. Chrome handles exact host matches in `~/.config/leaf/chrome-allowlist.txt` (DMS by default) and the Chrome button.
+
 The npm module keeps an executable `~/.local/bin/openspec` if present. Otherwise it installs `@fission-ai/openspec`. Existing software stays installed when removed from the default manifests.
+
+### Optional Fish plugins
+
+After linking the Fish configuration, restore Fisher and nvm.fish from `config/fish/fish_plugins`. On a machine that does not already have Fisher, run:
+
+```bash
+mkdir -p "$HOME/.config/fish/functions"
+curl -fsSL https://raw.githubusercontent.com/jorgebucaran/fisher/4.4.8/functions/fisher.fish \
+  -o "$HOME/.config/fish/functions/fisher.fish"
+fish -c 'fisher update' </dev/null
+```
+
+If Fisher is already installed, run only the last command. Fish universal variables and installed plugin files stay local; put credentials in `~/.config/secrets/env` instead of universal variables.
 
 ### Manifest format (example)
 `repos/repos.lock`:

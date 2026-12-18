@@ -1,21 +1,42 @@
 {
   "showInTray": true,
   "minimizeToTrayOnClose": true,
+  "useAppWindowControls": false,
   "enableClaudePluginIntegration": true,
   "skipClaudeOnboarding": true,
   "launchOnStartup": true,
   "silentStartup": true,
-  "enableLocalProxy": true,
+  "enableLocalProxy": false,
+  "proxyConfirmed": true,
+  "usageConfirmed": true,
   "enableFailoverToggle": false,
+  "preserveCodexOfficialAuthOnSwitch": false,
+  "firstRunNoticeConfirmed": true,
+  "commonConfigConfirmed": true,
   "language": "zh",
   "visibleApps": {
     "claude": true,
+    "claude-desktop": true,
     "codex": true,
     "gemini": false,
-    "opencode": false,
-    "openclaw": false
+    "opencode": true,
+    "openclaw": false,
+    "hermes": false
   },
-  "currentProviderClaude": "5476cfcf-a7bd-429f-8e5f-aa9921fd87f8",
+  "currentProviderClaude": "1b76d24b-b810-4bc5-9a46-265a2b1bba60",
   "skillSyncMethod": "auto",
-  "preferredTerminal": "ghostty"
+  "skillStorageLocation": "cc_switch",
+  "preferredTerminal": "ghostty",
+  "localMigrations": {
+    "codexThirdPartyHistoryProviderBucketV1": {
+      "completedAt": "2026-06-09T08:56:48.012378+00:00",
+      "targetProviderId": "custom",
+      "migratedJsonlFiles": 0,
+      "migratedStateRows": 0,
+      "scannedHistoryFiles": true
+    },
+    "codexProviderTemplateV1": {
+      "completedAt": "2026-06-09T08:56:48.012682+00:00"
+    }
+  }
 }

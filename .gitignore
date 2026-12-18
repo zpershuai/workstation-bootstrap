@@ -29,6 +29,17 @@ config/**/secrets/
 # Optional local overrides
 config/**/.local
 
+# Fish runtime state, installed plugins and application-managed integrations
+/config/fish/fish_variables
+/config/fish/completions/
+/config/fish/functions/
+/config/fish/conf.d/nvm.fish
+/config/fish/conf.d/herdr-revive.fish
+/config/fish/config.fish.bak.*
+
+# Karabiner's automatic snapshots
+/config/karabiner/automatic_backups/
+
 # External repos that may be cloned locally
 .dotfiles.d/
 

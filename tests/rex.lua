@@ -41,7 +41,7 @@ function rex.session.view()
 end
 function rex.session.focus_direction(args)
   assert(not args.wrap and not zoomed and program == "fish")
-  if not edge then focused = args.direction end
+  if not edge then focused = focused == args.direction and "farther" or args.direction end
 end
 for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
   local move = bindings["ctrl+" .. key][1]
@@ -55,6 +55,16 @@ for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) d
   zoomed = false
   assert(move(context) and focused == direction)
 end
+
+local focus_from_pane = actions.ws_focus_from_pane
+focused = context.block_id
+focus_from_pane(context, { direction = "down" })
+assert(focused == "down")
+focus_from_pane(context, { direction = "down" })
+assert(focused == "down", "stale input moved focus again")
+focused, zoomed = context.block_id, true
+focus_from_pane(context, { direction = "down" })
+assert(focused == context.block_id, "keyboard fallback moved a zoomed pane")
 
 local split, chrome, split_error, zoom_error
 do

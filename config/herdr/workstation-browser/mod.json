@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "Open browser",
+  "overlay": { "kind": "dialog", "width": 510 }
+}
