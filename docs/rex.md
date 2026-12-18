@@ -45,7 +45,7 @@ Press Ctrl+Q, release it, then press the second key. Ctrl+B stays available to t
 
 When the managed Neovim runs directly in a Rex pane, Ctrl+H/J/K/L in Normal mode moves to a Neovim split first, then to a Rex pane at the edge. Rex passes these keys through when Vim or Neovim runs in the foreground. For other programs, Rex moves to the adjacent pane and passes unmatched keys back to the terminal except Ctrl+L. Use Cmd+Option+Arrow to move directly between Rex panes.
 
-Cmd+N creates a named workspace. Ctrl+1–9 switches workspaces. Cmd+1–9 switches tabs. Cmd+[ and Cmd+] cycle through coding agents across workspaces on the local server, or within the current workspace when connected to a remote host. Cmd+Shift+Left/Right navigates focus history. Cmd+Option+O opens the floating OpenSpec view.
+Cmd+N creates a named workspace on a host you choose. Ctrl+1–9 switches workspaces. Cmd+1–9 switches tabs. Cmd+[ and Cmd+] cycle through coding agents across workspaces on the local server, or within the current workspace when connected to a remote host. Cmd+Shift+Left/Right navigates focus history. Cmd+Option+O opens the floating OpenSpec view.
 
 Rex has no Prompts panel on **Ctrl+Q then i**. Use **Cmd+Shift+Up/Down** to jump between marked shell prompts in the focused pane.
 
@@ -78,6 +78,8 @@ Without the native helper, the right pane starts at 34% of the tab width. It fol
 To add a plugin, implement [Plugin](../config/rex/workstation/rex-sidebar/core.mts) in `plugins/<name>.mts` and register it in the `plugins` array in [app.mts](../config/rex/workstation/rex-sidebar/app.mts). Use a lowercase alphabetic ID and stable row IDs. Keep `load` and `preview` read-only because they run on refresh. Return a `toggle` callback for changes triggered by Space. Test a plugin from a project directory with `node ~/.config/rex/workstation/rex-sidebar/app.mts openspec`.
 
 ## Navigation pickers
+
+Press **Cmd+N** to choose **This Mac** or a host known to Rex, then enter the workspace name. The current host is first. With only the local host, Rex goes straight to the name prompt. Esc at either step cancels creation. If the selected host is unavailable, creation fails without creating a local workspace.
 
 Press Ctrl+Q then **s**, or use **Cmd+K**, to open Rex's native **Change Session**. It lists local and remote sessions by host.
 

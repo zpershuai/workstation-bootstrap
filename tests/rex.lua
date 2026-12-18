@@ -178,6 +178,86 @@ assert(appearance["client.setting.interface.active_panes.active_border_opacity"]
 assert(appearance["client.setting.interface.active_panes.active_border_animation"] == "move")
 assert(appearance["client.setting.interface.active_panes.active_border"] == true)
 
+do
+  assert(bindings["cmd+n"][1] == "ws_new_session")
+  local create = actions.ws_new_session
+  local labels, choice, name = {}, nil, "Project A"
+  local prompts, inputs, created = 0, 0, 0
+  local first, destination = "This Mac", "This Mac"
+  local old_bin, old_exec, old_json = tools.rex_bin, rex.exec, rex.json
+  tools.rex_bin = "/test/rex"
+  rex.servers = function() return labels end
+  rex.ui = {
+    pick = function(prompt)
+      prompts = prompts + 1
+      assert(prompt.items[1].detail == "Current" and prompt.items[1].title == first)
+      assert(#prompt.items == #labels + 1)
+      for _, item in ipairs(prompt.items) do
+        if item.title == choice then return item.id end
+      end
+      return nil, "cancelled"
+    end,
+    input = function(prompt)
+      inputs = inputs + 1
+      assert(prompt.title == "Workspace name · " .. destination)
+      return name
+    end,
+  }
+  local function check_request(request)
+    assert(request.label == "Project A")
+    assert(request.initial_windows[1].layout.block.flavor == "com.superlogical.terminal.shell")
+  end
+  local function route(host)
+    return function(method, request)
+      assert(method == "session.create" and host == destination)
+      check_request(request)
+      if host == "offline" then return nil, "Host unreachable" end
+      created = created + 1
+      return { session_id = "session:" .. host }
+    end
+  end
+  rex.call = route(first)
+  rex.server = function(host) return { call = route(host) } end
+  local function check_created(ctx, count)
+    create(ctx)
+    assert(created == count and calls[#calls][1] == "session.select")
+    assert(calls[#calls][2].session_id == "session:" .. destination)
+  end
+  check_created({}, 1)
+  assert(prompts == 0 and inputs == 1)
+  labels = { "offline", "mini" }
+  create({})
+  assert(inputs == 1 and created == 1)
+  choice, destination, name = "mini", "mini", nil
+  create({})
+  name = "   "
+  create({})
+  assert(created == 1)
+  name = "Project A"
+  check_created({}, 2)
+  local before = #calls
+  choice, destination = "offline", "offline"
+  local ok, err = pcall(create, {})
+  assert(not ok and tostring(err):match("Host unreachable") and #calls == before)
+  first, choice, destination = "mini", "mini", "mini"
+  rex.call = route(first)
+  check_created({ server = first }, 3)
+  choice, destination = "This Mac", "This Mac"
+  rex.json = {
+    encode = function(request) check_request(request); return "payload" end,
+    decode = function(s) assert(s == "reply"); return { session_id = "session:This Mac" } end,
+  }
+  rex.exec = function(argv, opts)
+    assert(argv[1] == "/test/rex" and argv[5] == "session.create" and argv[6] == "payload")
+    assert(opts.env.REX_SERVER == false and opts.env.REX_BLOCK == false)
+    created = created + 1
+    return { ok = true, stdout = "reply" }
+  end
+  check_created({ server = first }, 4)
+  tools.rex_bin, rex.exec, rex.json = old_bin, old_exec, old_json
+  rex.servers, rex.server = nil, nil
+end
+
 local picked, requested, editor, expected = nil, nil, "Editor", "2 · Editor"
 rex.session.view = function(args)
   assert(args.session_id == "work")

@@ -16,12 +16,55 @@ local function select_session(session)
   rex.client.queue("session.select", { session_id = session.session_id })
 end
 
-action("new_session", "New named workspace", function()
-  local name = rex.ui.input{ title = "Workspace name" }
+local function workspace_host(current)
+  local items = { { id = "local", title = "This Mac" } }
+  local hosts = { ["local"] = items[1] }
+  local function add(label)
+    local id = "host:" .. label
+    if hosts[id] then return end
+    local item = { id = id, title = label }
+    hosts[id] = item
+    table.insert(items, label == current and 1 or #items + 1, item)
+  end
+  if current then add(current) end
+  for _, label in ipairs(rex.servers() or {}) do add(label) end
+  if #items == 1 then return items[1] end
+  items[1].detail = "Current"
+  local id, reason, detail = rex.ui.pick{
+    title = "New workspace · Choose host", placeholder = "Search hosts", items = items,
+  }
+  if not id and reason and reason ~= "cancelled" then return nil, detail or reason end
+  return hosts[id]
+end
+
+local function create_workspace(host, current, request)
+  if (host.id == "local" and not current) or (host.id ~= "local" and host.title == current) then
+    return rex.call("session.create", request)
+  end
+  if host.id ~= "local" then
+    return rex.server(host.title).call("session.create", request)
+  end
+  -- From a remote pane rex.call targets that pane's server. Run the local CLI
+  -- without inherited routing so "This Mac" always means the Mac running Rex.
+  if not tools.rex_bin then return nil, "Local Rex CLI not found" end
+  local result, err = rex.exec({
+    tools.rex_bin, "--autostart=false", "api", "call", "session.create", rex.json.encode(request),
+  }, { env = { REX_SERVER = false, REX_SESSION = false, REX_BLOCK = false, REX_CLIENT = false } })
+  if not result then return nil, err end
+  if not result.ok then return nil, result.stderr end
+  return rex.json.decode(result.stdout)
+end
+
+action("new_session", "New named workspace on host", function(ctx)
+  local host, err = workspace_host(ctx.server)
+  if not host then return nil, err end
+  local name, reason, detail = rex.ui.input{ title = "Workspace name · " .. host.title }
+  if not name and reason and reason ~= "cancelled" then return nil, detail or reason end
   if not name or not name:find("%S") then return end
-  local session = assert(rex.call("session.create", {
+  local session, failure = create_workspace(host, ctx.server, {
     label = name, initial_windows = { { layout = rex.layout.block{ flavor = shell } } },
-  }))
+  })
+  if not session then return nil, failure end
   select_session(session)
 end)
 
