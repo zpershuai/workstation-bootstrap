@@ -84,16 +84,19 @@ export const openspec: Plugin = {
         const file = join(dir, doc)
         if ((await stat(file))?.isFile()) group.push({
           id: name + '/' + doc, text: '  ▤ ' + doc, title: doc, color: 110,
+          outline: { label: doc },
           preview: () => document(file),
         })
       }
       group.unshift({
         id: name, title: name, color: count === tasks.length && tasks.length ? 114 : 80,
+        outline: { label: name, done: count, total: tasks.length },
         text: '▾ ' + (tasks.length ? bar + ' ' + count + '/' + tasks.length : 'Draft') + '  ' + name,
         preview: group[0]?.preview ?? (async () => 'No documents yet'),
       })
       for (const task of tasks) group.push({
         id: name + ':task:' + task.offset, title: name,
+        outline: { label: task.text, status: task.done ? 'done' : 'todo' },
         text: '  ' + (task.done ? '✓ ' : '○ ') + task.text, color: task.done ? 108 : 252,
         preview: async () => task.text,
         toggle: () => toggleTask(path, source, task.offset),

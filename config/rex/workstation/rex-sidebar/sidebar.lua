@@ -27,6 +27,21 @@ function M.toggle(ctx, name, tools)
   end
   node = node or tools.find("node")
   if not node or not tools.rex_bin then error("Rex Sidebar requires Node 24 and the Rex CLI", 0) end
+  local native = tools.root .. "/bin/rex-sidebar"
+  if tools.exists(native) and rex.exec and rex.exec.start then
+    for _, block in ipairs(tiled.blocks) do
+      if block.block_id == ctx.block_id and block.host_id then
+        local handle, err = rex.exec.start({
+          node, tools.config .. "/workstation/rex-sidebar/native.mts", native, tools.rex_bin,
+          name, view.session_id, block.host_id,
+        }, { detach = true, cwd = "/", env = {
+          PATH = "/opt/homebrew/bin:/usr/local/bin:" .. (os.getenv("PATH") or "/usr/bin:/bin"),
+        } })
+        if not handle then error(err, 0) end
+        return
+      end
+    end
+  end
   local proc = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
   local cwd = proc and ((proc.foreground and proc.foreground.cwd) or (proc.child and proc.child.cwd))
   if not cwd then error("Open the sidebar from a terminal with a working directory", 0) end

@@ -7,6 +7,7 @@ import { changes } from '../config/rex/workstation/rex-sidebar/plugins/changes.m
 import { openspec } from '../config/rex/workstation/rex-sidebar/plugins/openspec.mts'
 import { run, type Panel } from '../config/rex/workstation/rex-sidebar/core.mts'
 import { wrap } from '../config/rex/workstation/rex-sidebar/screen.mts'
+import { Inspector } from '../config/rex/workstation/rex-sidebar/outline.mts'
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'sidebar test-'))
@@ -82,4 +83,44 @@ test('no terminal control sequences from previews, wrap wide characters', () => 
   const lines = wrap('中文ab\x1b[2J', 4)
   assert.equal(lines[0].text, '中文')
   assert.ok(lines.every(line => !line.text.includes('\x1b')))
+})
+
+test('native Git groups, preview, stale controls and two-step commit', async t => {
+  const { root, git } = await fixture(t)
+  const ui = new Inspector('changes')
+  await writeFile(join(root, 'file.txt'), 'one')
+  const first = await ui.update(root)
+  assert.deepEqual(first.sections.map(s => s.name), ['Untracked'])
+  const staged = await ui.update(root, { action: 'toggle', revision: first.revision, id: 'work:file.txt' })
+  assert.equal(staged.canCommit, true)
+  await writeFile(join(root, 'file.txt'), 'two')
+  const both = await ui.update(root)
+  assert.deepEqual(both.sections.map(s => s.name), ['Staged', 'Changes'])
+  const stale = await ui.update(root, { action: 'toggle', revision: staged.revision, id: 'work:file.txt' })
+  assert.match(stale.notice, /changed/)
+  assert.equal(await git('show', ':file.txt'), 'one')
+  const diff = await ui.update(root, { action: 'preview', revision: stale.revision, id: 'work:file.txt' })
+  assert.match(diff.preview!, /\+two/)
+  const ask = await ui.update(root, { action: 'commit', revision: diff.revision, message: 'initial' })
+  assert.equal(ask.confirm, 'initial')
+  await assert.rejects(git('rev-parse', '--verify', 'HEAD'))
+  const result = await ui.update(root, { action: 'confirm', revision: ask.revision })
+  assert.equal(result.canCommit, false)
+  assert.equal(await git('show', 'HEAD:file.txt'), 'one')
+})
+
+test('native inspector derives task progress and rejects cross-project writes', async t => {
+  const { root } = await fixture(t)
+  const dir = join(root, 'openspec/changes/feature')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'tasks.md'), '- [ ] Hello')
+  const ui = new Inspector('changes')
+  const git = await ui.update(root)
+  const spec = await ui.update(root, { action: 'openspec', revision: git.revision })
+  assert.equal(spec.sections[0].commands?.v, '/opsx:verify feature')
+  assert.equal(spec.sections[0].total, 1)
+  const done = await ui.update(root, { action: 'toggle', revision: spec.revision, id: 'feature:task:3' })
+  assert.equal(done.sections[0].done, 1)
+  await ui.update(dir, { action: 'toggle', revision: done.revision, id: 'feature:task:3' })
+  assert.equal(await readFile(join(dir, 'tasks.md'), 'utf8'), '- [x] Hello')
 })

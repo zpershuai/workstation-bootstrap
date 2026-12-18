@@ -17,6 +17,8 @@ export type Row = {
   text: string
   color?: number
   title?: string
+  // Keep the native outline independent of the terminal's glyphs and spacing.
+  outline?: { label: string, status?: string, done?: number, total?: number }
   preview?: () => Promise<string>
   selectAfterToggle?: string
   toggle?: () => Promise<string>

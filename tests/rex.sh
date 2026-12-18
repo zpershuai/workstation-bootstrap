@@ -10,7 +10,7 @@ export HOME="${TEST_HOME}" XDG_CONFIG_HOME="${TEST_HOME}/.config"
 unset WITH_HERDR WITH_REX REX_CONFIG REX_SERVER REX_CLIENT REX_BLOCK
 export DRY_RUN=0
 
-for file in scripts/mac/{15_terminal,30_dotfiles,31_rex,32_rex_plugins,36_rex_milo,checkhealth}.sh config/rex/workstation/openspec.sh; do
+for file in scripts/mac/{15_terminal,30_dotfiles,31_rex,32_rex_plugins,36_rex_milo,37_rex_sidebar,checkhealth}.sh config/rex/workstation/openspec.sh; do
   bash -n "${file}"
 done
 default_plan="$(DRY_RUN=1 bash scripts/mac/30_dotfiles.sh)"

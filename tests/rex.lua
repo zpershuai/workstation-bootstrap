@@ -98,6 +98,26 @@ do
   actions.ws_openspec(context)
   assert(tiled.blocks[1].label == "ws-sidebar-hide")
   assert(actions.ws_changes_tool and actions.ws_openspec_tool)
+  tiled.blocks = { { block_id = "agent", host_id = "mac" } }
+  local old_exists = tools.exists
+  tools.exists = function(path) return path == tools.root .. "/bin/rex-sidebar" end
+  local launched
+  rex.exec = { start = function(argv, options)
+    assert(options.detach and argv[2]:match("rex%-sidebar/native.mts$"))
+    assert(argv[6] == "local-session" and argv[7] == "mac")
+    launched = argv[5]
+    return {}
+  end }
+  function rex.session.view()
+    return { session_id = "local-session", active_window_id = "tab",
+      windows = { { window_id = "tab", layers = { tiled } } } }
+  end
+  actions[bindings["ctrl+q>g"][1]](context)
+  assert(launched == "changes")
+  actions[bindings["ctrl+q>o"][1]](context)
+  assert(launched == "openspec")
+  rex.exec = nil
+  tools.exists = old_exists
   rex.session.view = view
   tools.rex_bin, tools.find = old_bin, old_find
 end
@@ -150,6 +170,13 @@ assert(not pcall(open, "https://dms.alibaba-inc.com@elsewhere.example/"))
 assert(not pcall(open, "file:///etc/passwd"))
 actions.ws_appearance(context)
 assert(calls[3][2].value == 16 and calls[4][2].value == false)
+local appearance = {}
+for _, call in ipairs(calls) do appearance[call[1]] = call[2].value end
+assert(appearance["client.setting.interface.appearance.tint"] == false)
+assert(appearance["client.setting.interface.active_panes.active_border_color"] == "accent")
+assert(appearance["client.setting.interface.active_panes.active_border_opacity"] == 70)
+assert(appearance["client.setting.interface.active_panes.active_border_animation"] == "move")
+assert(appearance["client.setting.interface.active_panes.active_border"] == true)
 
 local picked, requested, editor, expected = nil, nil, "Editor", "2 · Editor"
 rex.session.view = function(args)

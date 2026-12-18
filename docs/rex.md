@@ -16,7 +16,7 @@ The standalone script finds the Rex CLI inside Rex.app when it is missing from P
 
 Bootstrap links the Rex configuration by default and backs up conflicting files before replacing them. Use `WITH_REX=0 ./setup.sh` to leave existing Rex configuration untouched. Install Rex.app and any plugins separately.
 
-When one Mac client accepts remote actions, activation selects SauceCodePro Nerd Font at 16 pt, dark appearance, ligatures off and copy on selection off. If Remote Control is off or several clients are connected, press Cmd+Shift+P in Rex and choose **Apply Herdr font and dark appearance**. The configuration and plugins load independently of Remote Control.
+When one Mac client accepts remote actions, activation selects SauceCodePro Nerd Font at 16 pt, dark appearance, ligatures off and copy on selection off. It turns off **Tint with Theme** for the interface and keeps the terminal palette. The focus border uses the system accent (blue on this Mac) at 70% opacity and slides between panes. If Remote Control is off or several clients are connected, press Cmd+Shift+P in Rex and choose **Apply Herdr font and dark appearance**. The configuration and plugins load independently of Remote Control.
 
 ## Keys
 
@@ -53,7 +53,22 @@ Rex has no Prompts panel on **Ctrl+Q then i**. Use **Cmd+Shift+Up/Down** to jump
 
 The [sidebar](../config/rex/workstation/rex-sidebar/) runs locally with Node 24, Git and Rex. The workstation link includes it. No npm install is needed. Use `rex config reload` after changing Lua and reopen the panel after changing TypeScript.
 
-**Ctrl+Q then g** opens Changes. **Ctrl+Q then o** switches to OpenSpec in the same pane. Repeat the active shortcut or press `q` to close it. The pane starts at 34% of the tab width. It follows the last focused local terminal in that tab, checking about every 1.5 seconds. Other tabs pause content refresh. The native left sidebar still uses Cmd+B.
+**Ctrl+Q then g** opens Changes. **Ctrl+Q then o** opens OpenSpec. Both shortcuts share one panel. Repeat the active shortcut to close it. Cmd+B still controls Rex's left sidebar.
+
+### Native macOS panel
+
+With the workstation configuration linked, run `bash scripts/mac/37_rex_sidebar.sh` to build and install the optional SwiftUI panel using the Xcode Command Line Tools. Run `rex config reload` after updating Lua. Rebuild after editing Swift. Close any previous sidebar before opening the new one.
+
+The panel runs in a separate macOS window. It docks outside Rex's right edge when space permits and overlays the right edge otherwise. Drag its edge to change the width. It leaves terminal focus and zoom intact on launch, hides when switching apps and follows the focused terminal of the launching session. When switching Rex sessions, use either shortcut in the new session to retarget the panel. Check the project name before editing.
+
+- Click a file or task to preview it. Drag the divider to resize the preview. Click the selected row again to dismiss it.
+- **Changes** groups staged, working and untracked files. Use **+** to stage or **−** to unstage. **Commit…** asks for confirmation before committing all staged files.
+- **OpenSpec** shows progress for each active change. Expand a change to browse documents and check tasks in `tasks.md`. **Apply**, **Verify** and **Archive** only copy commands for use in an agent.
+- Click **×** to close. To restore the terminal sidebar, move `~/.local/share/rex/workstation/bin/rex-sidebar` out of that directory while the panel is closed. The next shortcut uses the fallback. Remote sessions keep their standalone tools.
+
+### Terminal fallback
+
+Without the native helper, the right pane starts at 34% of the tab width. It follows the last focused local terminal in that tab, checking about every 1.5 seconds. Other tabs pause content refresh. Press `q` to close it.
 
 - Click a tab or press `Tab`, `1` or `2`. Click a row or use ↑/↓. Space folds a group. Enter expands the preview, J/K scroll it, and Esc returns. Press `r` to refresh or `?` for help.
 - **Changes** shows ✓ for staged files and ○ for working files. Partially staged files have two rows. Space on a file stages or unstages that side. Press `c`, enter a message, then press Enter again to confirm a local commit of **all** staged files. Esc cancels. Use Lazygit for conflicts or hunk editing.

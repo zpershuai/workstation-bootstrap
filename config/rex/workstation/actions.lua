@@ -42,6 +42,12 @@ action("appearance", "Apply Herdr font and dark appearance", function()
   queue("client.setting.terminal.typography.size", { value = 16 })
   queue("client.setting.terminal.advanced_fonts.ligatures", { value = false })
   queue("client.setting.terminal.selection.copy_on_select", { value = false })
+  -- Charcoal Atelier's blue is grey and its accent is orange. Use the Mac accent.
+  queue("client.setting.interface.appearance.tint", { value = false })
+  queue("client.setting.interface.active_panes.active_border_color", { value = "accent" })
+  queue("client.setting.interface.active_panes.active_border_opacity", { value = 70 })
+  queue("client.setting.interface.active_panes.active_border_animation", { value = "move" })
+  queue("client.setting.interface.active_panes.active_border", { value = true })
 end)
 
 local function numbered_tabs(session_id)

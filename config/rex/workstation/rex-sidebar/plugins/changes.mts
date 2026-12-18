@@ -62,6 +62,7 @@ export const changes: Plugin = {
           group, text: (dir ? '  ' : '') + (cached ? '✓ ' : '○ ') + mark + '  ' + (file || path),
           color: cached ? 114 : mark === 'D' || conflict ? 203 : mark === '?' ? 80 : 221,
           title: (cached ? 'Staged  ' : 'Working  ') + path,
+          outline: { label: path, status: mark },
           preview: async () => {
             if (code === '??') return untracked(join(root, path))
             const diff = await git(root, 'diff', '--no-ext-diff', '--no-textconv', '--no-color',
