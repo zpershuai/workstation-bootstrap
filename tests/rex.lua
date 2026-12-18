@@ -32,7 +32,7 @@ local context = { block_id = "agent" }
 local focused, program, edge, zoomed = "agent", "fish", false, false
 function rex.block.call(_, method, args)
   assert(method == "process" and args.block_id == context.block_id)
-  return { foreground = { name = program } }
+  return { foreground = { name = program, cwd = "/project dir" } }
 end
 function rex.session.view()
   return { active_window_id = "tab", windows = { {
@@ -57,6 +57,40 @@ for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) d
 end
 
 local split, chrome, split_error, zoom_error
+do
+  local old_bin, old_find = tools.rex_bin, tools.find
+  tools.rex_bin = "/test/rex"
+  tools.find = function(name) assert(name == "node"); return "/test/node" end
+  local tiled = { layout = { split = { split_id = "root" } }, blocks = {} }
+  local view = rex.session.view
+  function rex.session.view()
+    return { active_window_id = "tab", windows = { { window_id = "tab", layers = { tiled } } } }
+  end
+  function rex.session.new_split(args)
+    assert(args.anchor_id == "root" and args.side == "after" and args.ratio == 0.66)
+    local block = args.layout.block
+    assert(block.options.command[2]:match("rex%-sidebar/app.mts$"))
+    assert(block.options.cwd == "/project dir" and block.options.command[3] == "changes")
+    assert(#tiled.blocks == 0)
+    tiled.blocks[1] = { block_id = "sidebar", label = block.label }
+    return { block_ids = { "sidebar" } }
+  end
+  function rex.session.set_block_label(args)
+    assert(args.block_id == "sidebar")
+    tiled.blocks[1].label = args.label
+    return {}
+  end
+  function rex.session.focus_block(args) assert(args.block_id == "sidebar") end
+  actions[bindings["ctrl+q>g"][1]](context)
+  assert(tiled.blocks[1].label == "ws-sidebar-changes")
+  actions[bindings["ctrl+q>o"][1]](context)
+  assert(tiled.blocks[1].label == "ws-sidebar-openspec")
+  actions.ws_openspec(context)
+  assert(tiled.blocks[1].label == "ws-sidebar-hide")
+  assert(actions.ws_changes_tool and actions.ws_openspec_tool)
+  rex.session.view = view
+  tools.rex_bin, tools.find = old_bin, old_find
+end
 local window = { window_id = "tab", focused_block_id = context.block_id }
 function rex.session.view()
   return { active_window_id = window.window_id, windows = { window } }

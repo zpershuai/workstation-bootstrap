@@ -39,12 +39,26 @@ Press Ctrl+Q, release it, then press the second key. Ctrl+B stays available to t
 | `R` | Jump to the next agent waiting for input; do nothing if none are waiting |
 | `r` | Toggle the Mac app's Quick Terminal |
 | `w` | Enter an HTTP(S) URL, hostname or local port |
-| `f`, `g`, `G` | Milo file tree, Lazygit, rex-info |
-| `o`, `O` | OpenSpec side panel or floating window |
+| `f`, `G` | Milo file tree, rex-info |
+| `g`, `o` | Changes or OpenSpec in the same right sidebar |
+| `O` | Floating OpenSpec browser |
 
 Ctrl+H/J/K/L goes to Vim or Neovim when it runs in the foreground. Otherwise it navigates Rex and passes unmatched keys back to the terminal except Ctrl+L. Cmd+N creates a named workspace. Ctrl+1–9 switches workspaces. Cmd+1–9 switches tabs. Cmd+[ and Cmd+] cycle through coding agents across workspaces on the local server, or within the current workspace when connected to a remote host. Cmd+Shift+Left/Right navigates focus history. Cmd+Option+O opens the floating OpenSpec view.
 
 Rex has no Prompts panel on **Ctrl+Q then i**. Use **Cmd+Shift+Up/Down** to jump between marked shell prompts in the focused pane.
+
+## Right sidebar
+
+The [sidebar](../config/rex/workstation/rex-sidebar/) runs locally with Node 24, Git and Rex. The workstation link includes it. No npm install is needed. Use `rex config reload` after changing Lua and reopen the panel after changing TypeScript.
+
+**Ctrl+Q then g** opens Changes. **Ctrl+Q then o** switches to OpenSpec in the same pane. Repeat the active shortcut or press `q` to close it. The pane starts at 34% of the tab width. It follows the last focused local terminal in that tab, checking about every 1.5 seconds. Other tabs pause content refresh. The native left sidebar still uses Cmd+B.
+
+- Click a tab or press `Tab`, `1` or `2`. Click a row or use ↑/↓. Space folds a group. Enter expands the preview, J/K scroll it, and Esc returns. Press `r` to refresh or `?` for help.
+- **Changes** shows ✓ for staged files and ○ for working files. Partially staged files have two rows. Space on a file stages or unstages that side. Press `c`, enter a message, then press Enter again to confirm a local commit of **all** staged files. Esc cancels. Use Lazygit for conflicts or hunk editing.
+- **OpenSpec** searches upwards for `openspec/`. It shows active changes, proposal, design, spec deltas and tasks. Space on a task updates its checkbox in `tasks.md`. If the file changed since the last read, refresh and retry. On a change or its children, `a`, `v` and `x` copy `/opsx:apply`, `/opsx:verify` and `/opsx:archive` with the change name. Paste into an agent that supports these commands. Copying runs nothing.
+- **Other tools** remain available through Cmd+Shift+P under **Toggle Lazygit** and **Toggle OpenSpec browser**. Remote sessions use the previous Lazygit and OpenSpec CLI actions.
+
+To add a plugin, implement [Plugin](../config/rex/workstation/rex-sidebar/core.mts) in `plugins/<name>.mts` and register it in the `plugins` array in [app.mts](../config/rex/workstation/rex-sidebar/app.mts). Use a lowercase alphabetic ID and stable row IDs. Keep `load` and `preview` read-only because they run on refresh. Return a `toggle` callback for changes triggered by Space. Test a plugin from a project directory with `node ~/.config/rex/workstation/rex-sidebar/app.mts openspec`.
 
 ## Navigation pickers
 
@@ -67,12 +81,12 @@ For the numbered top tabs, choose **Settings → Interface → Toolbar → Toolb
 - `--plugins` installs Amber 0.2.3, Leaf 0.21.2 and rex-info 0.6.0 under `~/.local/share/rex/workstation`. Amber restores the Leaf Lua integration at the commit in [amber-lock.json](../config/rex/workstation/amber-lock.json). Review plugin changes before updating. Plugins execute with the Rex account's privileges. Amber updates can write the tracked lockfile. Keep the Leaf binary and its Lua module in sync.
 - **Browser** opens Leaf's built-in WebKit in a 75% right split without taking focus. If the current pane is zoomed, Rex restores the split layout so the browser is visible. Exact hosts in `~/.config/leaf/chrome-allowlist.txt` open in Google Chrome. If the file is absent, DMS is the fallback. Subdomains and redirects are not followed by the router. The separate Leaf palette action uses Leaf's defaults. Remote browser panes require Leaf with WebKit on the host.
 - **Files** opens `milo outline` beside the current pane. In a repository, the tree starts at the worktree root even when the pane is in a subdirectory. Use `/` to find a file and Enter or double-click to open it. On the local Mac, run `bash scripts/mac/36_rex_milo.sh` to build the optional Leaf-enabled version alongside stock Milo. Markdown, PDF, EPUB, supported Office formats, HTML and tabular documents open in a floating Leaf reader when Leaf is available and installed outside the browsed tree. Source files and **Actions → Read in Milo** still use Milo. Press `q` to close the reader and return to the tree. Quit and reopen any running Milo panel to pick up the build. On other hosts, install [Milo](https://github.com/mcc0x/milo#install) on the login shell's `PATH`; those panels still use Milo's reader. Neither version enables usage reporting or automatic layouts from this profile.
-- **Panels** hide and reattach within the same tab. Quit a tool to release its process and reopen it for a different project. OpenSpec searches for the nearest `openspec/` directory and uses fzf, bat and Neovim to browse and edit Markdown. Ctrl+R refreshes. Use the OpenSpec CLI for archive operations. Remote panes use `openspec view`.
+- **Standalone tools** hide and reattach within the same tab. Quit a tool to release its process and reopen it for a different project. The floating OpenSpec browser uses fzf, bat and Neovim. Ctrl+R refreshes it.
 - **Activity** shows status reported by programs to Rex. Direct Agent shortcuts also recognize supported foreground coding agents that have not reported a status. The waiting shortcut only considers agents that reported they are blocked.
 - **Recovery** is separate. To enable tracking, run `bash scripts/mac/31_rex.sh --tracker`. This installs ekristen/rex-resurrect and starts a background tracker on supported systems. Automatic command replay stays off. Cmd+Option+R previews tracked agents. The plugin's **Resume Tracked Agents** action writes resume commands into eligible shells. No Herdr snapshots are imported.
 
 ## Checks and rollback
 
-Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `bash scripts/mac/checkhealth.sh` after deployment to verify the links.
+Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `node --test tests/rex-sidebar.mts` with Node 24 to test the plugins in disposable repositories. Run `bash scripts/mac/checkhealth.sh` after deployment to verify the links.
 
 To roll back, close tool panes, stop the optional tracker if enabled, unlink only the managed `init.lua` and `workstation` symlinks, and restore any originals from the timestamped backup. Reload from Rex's command palette. Mac appearance settings persist independently and can be changed in Settings.

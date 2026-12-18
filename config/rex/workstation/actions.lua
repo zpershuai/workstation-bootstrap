@@ -107,6 +107,7 @@ action("recovery", "Preview agent recovery", function()
   rex.ui.pick{ title = "Recovery preview", items = items }
 end)
 
+local sidebar = require("workstation.rex-sidebar.sidebar")
 local panels = {
   files = { title = "Files (Milo)", tool = "milo", arg = "outline", env = { MILO_TELEMETRY = "0" }, ratio = 0.66 },
   changes = { title = "Git changes", tool = "lazygit", ratio = 0.48 },
@@ -191,9 +192,19 @@ local function toggle(ctx, name, spec)
 end
 
 for name, spec in pairs(panels) do
-  action(name, "Toggle " .. spec.title, function(ctx)
-    return toggle(ctx, name, spec)
-  end)
+  if name == "changes" or name == "openspec" then
+    action(name .. "_tool", name == "changes" and "Toggle Lazygit" or "Toggle OpenSpec browser", function(ctx)
+      return toggle(ctx, name, spec)
+    end)
+    action(name, "Sidebar · " .. spec.title, function(ctx)
+      if ctx.server then return toggle(ctx, name, spec) end
+      return sidebar.toggle(ctx, name, tools)
+    end)
+  else
+    action(name, "Toggle " .. spec.title, function(ctx)
+      return toggle(ctx, name, spec)
+    end)
+  end
 end
 
 action("spec_window", "OpenSpec in floating pane", function(ctx)
@@ -215,7 +226,7 @@ action("help", "Ctrl+Q shortcuts", function()
       "t or Cmd+B · toggle sidebar",
       "e or Cmd+. · Rex Activity     R · next waiting agent     Cmd+[/] · previous/next agent",
       "r · quick terminal     w · browser     Cmd+Shift+Up/Down · previous/next shell prompt",
-      "f · Milo files     g · Git     G · repository     o/O · OpenSpec panel/window",
+      "f · Milo files     g/o · Changes/OpenSpec sidebar     G · repository     O · OpenSpec window",
       "a or Ctrl+Q · forward Ctrl+Q     Esc · cancel",
     },
   }
