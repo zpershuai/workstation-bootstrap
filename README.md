@@ -114,7 +114,6 @@ yazi/keymap.toml
 
 misc/
 fonts/                   # bundled fonts to install locally
-cc-switch/               # cc-switch config snapshot
 dotfiles/                # platform-agnostic scripts from ~/.dotfiles
 
 ---

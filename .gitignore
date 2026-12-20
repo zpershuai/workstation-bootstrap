@@ -48,6 +48,4 @@ config/**/.local
 *.bak
 *.log
 
-# cc-switch local databases (device-specific)
-misc/cc-switch/*.db
 config/lazygit/state.yml

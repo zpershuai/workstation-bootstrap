@@ -182,7 +182,6 @@ workstation-bootstrap/
 │       └── gitignore_global
 └── misc/                       # Bundled assets and snapshots
     ├── fonts/                  # Fonts to install locally
-    ├── cc-switch/              # App-specific config snapshots
     └── dotfiles/               # Platform-agnostic scripts
 ```
 

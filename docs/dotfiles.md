@@ -20,7 +20,6 @@ This document inventories dotfiles and config directories found in the current h
 - Codex keeps its data and configuration in `~/.codex/` or `$CODEX_HOME`. The default setup leaves these files untouched. To preview automatic approval review, run `DRY_RUN=1 bash scripts/mac/34_codex_permissions.sh`. Run it without `DRY_RUN=1` to back up the existing config and enable `on-request` with `auto_review` and the `workspace-write` sandbox. New sessions can request review for protected Git writes. Review can still deny a request.
 - `~/.claude` links to the external configuration only with `WITH_CLAUDE=1`. Existing local Claude data stays untouched by default.
 - `~/.supermaven/`: Supermaven config/cache.
-- `~/.cc-switch/`: CC Switch app data.
 - `~/.sogouinput/`: Sogou Input method data.
 - `~/.viminfo`: Vim history (not usually tracked).
 - `~/.zcompdump*`, `~/.zsh_history`, `~/.zsh_sessions/`: zsh cache/history (not tracked).
