@@ -54,9 +54,11 @@ rex.bind("cmd+.", "client.sidebar.activity.toggle")
 prefix("shift+r", "ws_agents", { waiting = true })
 prefix("r", "client.quick_terminal.toggle")
 prefix("f", "ws_files")
-prefix("g", "ws_changes")
+-- One right sidebar with Git and OpenSpec tabs; without it, open the standalone tools.
+local sidebar = require("workstation.sidebar").loaded
+prefix("g", sidebar and "rex_sidebar_git" or "ws_changes_tool")
 prefix("shift+g", "ws_info")
-prefix("o", "ws_openspec")
+prefix("o", sidebar and "rex_sidebar_openspec" or "ws_openspec_tool")
 prefix("shift+o", "ws_spec_window")
 prefix("w", "ws_browser")
 prefix("shift+/", "ws_help")

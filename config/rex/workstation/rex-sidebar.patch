@@ -1,0 +1,2948 @@
+diff --git a/install.py b/install.py
+index 7962a59..14ce232 100755
+--- a/install.py
++++ b/install.py
+@@ -32,7 +32,7 @@ BEGIN = b"-- BEGIN rex-sidebar (managed)\n"
+ END = b"-- END rex-sidebar (managed)\n"
+ PYTHON_PAYLOAD = (
+     "worker.py", "project.py", "pull_request.py", "path_links.py", "path_opener.py",
+-    "launcher.py", "enroll.py", "agy_title.py", "agy_tasks.py", "agent_hooks.py",
++    "launcher.py", "enroll.py", "agy_title.py", "agy_tasks.py", "agent_hooks.py", "openspec_changes.py",
+ )
+ LUA_PAYLOAD = ("init.lua", "controller.lua", "watcher.lua", "ui.lua", "unicode.lua", "open-path.lua", "block.lua")
+ NOTICE_PAYLOAD = ("LICENSE", "NOTICE.md", "LICENSES/Unicode-3.0.txt")
+diff --git a/tests/test_block.lua b/tests/test_block.lua
+index 8f19c82..fddad4f 100644
+--- a/tests/test_block.lua
++++ b/tests/test_block.lua
+@@ -123,5 +123,45 @@ check(nav_block:screen():find("Keyboard shortcuts", 1, true) ~= nil, "? toggles
+ spec.key(nav_block, { key = "esc" })
+ check(nav_block:screen():find("Keyboard shortcuts", 1, true) == nil, "Esc closes keyboard shortcuts overlay")
+ 
++-- OpenSpec: one row per active change, Enter expands, Enter toggles a task, A twice archives.
++snapshot = { closed = false, tab = "openspec", main = {}, project = {
++  cwd = "/repo", git = true, entries = { "openspec" },
++  openspec = { root = "/repo", changes = {
++    { name = "add-login", done = 1, total = 2, tasks = {
++      { id = "add-login:2:aaaaaaaaaaaa", done = true, text = "1.1 Write the form" },
++      { id = "add-login:3:bbbbbbbbbbbb", done = false, text = "1.2 Wire the API" },
++    } },
++  } },
++} }
++local os_block = { state = {}, cache = {}, options = { root = "/root" }, emitted = {}, copied = {} }
++for _, name in ipairs({ "every", "redraw", "set_title", "emit", "screen" }) do os_block[name] = block[name] end
++spec.create(os_block)
++local os_screen = os_block:screen()
++check(os_screen:find("add-login", 1, true) and os_screen:find("1/2", 1, true), "OpenSpec lists each change with progress")
++check(not os_screen:find("Wire the API", 1, true), "OpenSpec changes start folded")
++os_block.state.focus_id = "openspec-change:add-login"
++spec.key(os_block, { key = "enter" })
++check(os_block:screen():find("Wire the API", 1, true) ~= nil, "Enter expands the change tasks")
++os_block.state.focus_id = "openspec-task:add-login:3:bbbbbbbbbbbb"
++spec.key(os_block, { key = "enter" })
++check(os_block.emitted[1].type == "openspec-toggle-task" and os_block.emitted[1].id == "add-login:3:bbbbbbbbbbbb",
++  "Enter toggles the focused task")
++os_block.state.focus_id = "openspec-change:add-login"
++spec.key(os_block, { key = "A" })
++check(#os_block.emitted == 1 and os_block:screen():find("A confirm", 1, true), "First A only arms archiving")
++spec.key(os_block, { key = "A" })
++check(os_block.emitted[2].type == "openspec-archive" and os_block.emitted[2].id == "add-login" and os_block.emitted[2].root == "/repo", "Second A archives")
++
++spec.key(os_block, { key = "1" })
++check(os_block.emitted[3].tab == "git", "switch back to Git")
++snapshot = { tab = "git", project = { git = true, cwd = "/repo", entries = { "changes" },
++  changes = { rows = { { code = "?", id = "k", path = "new.md" } } } } }
++local files = { state = {}, cache = {}, options = { root = "/root" }, emitted = {} }
++for _, name in ipairs({ "every", "redraw", "set_title", "emit", "screen" }) do files[name] = block[name] end
++spec.create(files)
++check(files:screen():find("new.md", 1, true), "Added section lists new files")
++files.state.focus_id = "file:k"
++spec.key(files, { key = "space" })
++check(files.emitted[1].type == "git-stage", "Space stages the selected file")
+ rex = saved_rex
+ print("Lua sidebar block checks passed: " .. checks)
+diff --git a/tests/test_controller.lua b/tests/test_controller.lua
+index c47a279..2d8a982 100644
+--- a/tests/test_controller.lua
++++ b/tests/test_controller.lua
+@@ -21,7 +21,7 @@ local function clone(value)
+   local out = {}; for k, v in pairs(value) do out[k] = clone(v) end; return out
+ end
+ local function has(node, id)
+-  return node and ((node.block_id == id) or
++  return node and ((node.block_id == id) or (node.split and node.split.split_id == id) or
+     (node.split and (has(node.split.before, id) or has(node.split.after, id))))
+ end
+ local function remove(node, id)
+@@ -33,10 +33,13 @@ local function remove(node, id)
+   if not s.after then return s.before end
+   return node
+ end
++local split_serial = 0
+ local function insert(node, id, fresh, args)
+-  if node.block_id then
+-    if node.block_id ~= id then return node end
+-    return { split = { direction = args.direction, ratio = args.ratio,
++  local here = node.block_id == id or (node.split and node.split.split_id == id)
++  if node.block_id or here then
++    if not here then return node end
++    split_serial = split_serial + 1
++    return { split = { split_id = "split-" .. split_serial, direction = args.direction, ratio = args.ratio,
+       before = args.side == "before" and fresh or node,
+       after = args.side == "before" and node or fresh } }
+   end
+@@ -662,7 +665,11 @@ rex = {json = {encode = encode}, exec = exec, action = function(action) actions[
+   log = function() end}
+ local init = dofile(base .. "/workspace/lua/init.lua")
+ init({module = "/installed/workspace", python = "/custom/python3", rex = "/custom/rex",
++  remote_tool = function(ctx, tab) return ctx.server .. "/" .. tab end,
+   scan_dir = "/installed/sources", state_dir = "/installed/state"})
++local remote = { session_id = "session", block_id = "main", server = "linux" }
++check(actions.rex_sidebar_git.run(remote) == "linux/git" and actions.rex_sidebar_openspec.run(remote) == "linux/openspec",
++  "remote shortcuts use configured CLI tools")
+ check(actions.rex_sidebar_toggle.title == "Toggle Sidebar" and
+   actions.rex_sidebar_show.title == "Show Sidebar" and
+   actions.rex_sidebar_hide.title == "Hide Sidebar" and not actions.rex_sidebar_omp_show,
+diff --git a/tests/test_enroll.py b/tests/test_enroll.py
+index e4b9c1e..2a5d4f1 100644
+--- a/tests/test_enroll.py
++++ b/tests/test_enroll.py
+@@ -454,8 +454,13 @@ class Enrollment(unittest.TestCase):
+                 enroll.foreground("rex", SESSION, ANCHOR, self.environment)
+ 
+     def test_shell_random_pid_and_foreign_owner_are_rejected(self):
+-        for change in ({"path": "/bin/sh", "name": "codex", "argv0": "codex"},
+-                       {"pid": 0}, {"pid": True}, {"user_id": os.getuid() + 1},
++        # A shell named like an agent is enrolled only as a plain shell, never as the agent.
++        with self.inspect(self.process(dict(self.owner, path="/bin/sh", name="codex", argv0="codex"))):
++            self.assertEqual(enroll.foreground("rex", SESSION, ANCHOR, self.environment)[2], "shell")
++        with self.inspect(self.process(dict(self.owner, path="/bin/sh", name="codex", argv0="codex"))):
++            with self.assertRaises(ValueError):
++                enroll.foreground("rex", SESSION, ANCHOR, self.environment, auto=True)
++        for change in ({"pid": 0}, {"pid": True}, {"user_id": os.getuid() + 1},
+                        {"path": "codex"}, {"path": "/missing/codex"}):
+             with self.subTest(change=change), self.inspect(self.process(dict(self.owner, **change))):
+                 with self.assertRaises(ValueError):
+diff --git a/tests/test_openspec.py b/tests/test_openspec.py
+new file mode 100644
+index 0000000..012b3c7
+--- /dev/null
++++ b/tests/test_openspec.py
+@@ -0,0 +1,147 @@
++"""OpenSpec changes in the sidebar: listing, task toggles and archive."""
++
++import importlib.util
++import os
++from pathlib import Path
++import stat
++import sys
++import tempfile
++import unittest
++
++SPEC = importlib.util.spec_from_file_location(
++    "openspec_changes", Path(__file__).resolve().parents[1] / "workspace/openspec_changes.py")
++openspec = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(openspec)
++
++TASKS = """# Tasks
++
++## 1. Setup
++- [x] 1.1 Write the form
++- [ ] 1.2 Wire the API
++* [X] 1.3 Upper-case done
++1. [ ] 1.4 Numbered task
++- [Docs](./docs.md) is a link, not a task
++"""
++
++
++class OpenSpecTests(unittest.TestCase):
++    def setUp(self):
++        self.temporary = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name).resolve()
++        self.changes = self.root / "openspec/changes"
++        (self.changes / "archive/2026-01-01-old").mkdir(parents=True)
++        self.change("add-login", TASKS, mtime=200)
++        self.change("fix-cache", None, mtime=100)
++
++    def change(self, name, tasks, mtime):
++        directory = self.changes / name
++        directory.mkdir()
++        (directory / "proposal.md").write_text("# Proposal\n")
++        if tasks is not None:
++            (directory / "tasks.md").write_text(tasks)
++        for path in directory.iterdir():
++            os.utime(path, (mtime, mtime))
++
++    def test_lists_active_changes_newest_first_with_progress(self):
++        (self.root / "src").mkdir()
++        # Never climb above the checkout root.
++        self.assertIsNone(openspec.snapshot(self.root / "src", self.root / "src"))
++        result = openspec.snapshot(self.root / "src", self.root)
++        self.assertEqual(result["root"], str(self.root))
++        names = [change["name"] for change in result["changes"]]
++        self.assertEqual(names, ["add-login", "fix-cache"])
++        login = result["changes"][0]
++        self.assertEqual((login["done"], login["total"], login["status"]), (2, 4, "in-progress"))
++        self.assertEqual([task["text"] for task in login["tasks"]],
++                         ["1.1 Write the form", "1.2 Wire the API", "1.3 Upper-case done", "1.4 Numbered task"])
++        self.assertEqual(result["changes"][1]["status"], "no-tasks")
++
++    def test_fenced_examples_and_document_scope(self):
++        for fence in ("~~~", chr(96) * 3):
++            source = f"{fence}md\r\n- [ ] example\r\n{fence}\r\n- [x] Real\r\n"
++            self.assertEqual([t["text"] for t in openspec.parse_tasks("a", source)], ["Real"])
++        path = self.changes / "add-login/specs/core"
++        path.mkdir(parents=True)
++        (path / "spec.md").write_text("# Core")
++        docs = openspec.snapshot(self.root)["changes"][0]["documents"]
++        self.assertIn("specs/core/spec.md", docs)
++        self.assertEqual(openspec.document(self.root, "add-login/specs/core/spec.md")["text"], "# Core")
++        with self.assertRaises(openspec.OpenSpecError):
++            openspec.document(self.root, "add-login/../fix-cache/proposal.md")
++
++    def test_toggle_flips_exactly_one_checkbox_and_keeps_mode(self):
++        path = self.changes / "add-login/tasks.md"
++        path.chmod(0o640)
++        task = openspec.snapshot(self.root)["changes"][0]["tasks"][1]
++        self.assertEqual(openspec.toggle_task(self.root, task["id"]), "Task completed")
++        self.assertEqual(path.read_text(), TASKS.replace("- [ ] 1.2", "- [x] 1.2"))
++        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
++        task = openspec.snapshot(self.root)["changes"][0]["tasks"][1]
++        self.assertEqual(openspec.toggle_task(self.root, task["id"]), "Task reopened")
++        self.assertEqual(path.read_text(), TASKS)
++        self.assertEqual([p.name for p in path.parent.iterdir() if p.name.startswith(".tasks-")], [])
++
++    def test_toggle_rejects_stale_or_forged_ids(self):
++        task = openspec.snapshot(self.root)["changes"][0]["tasks"][1]
++        path = self.changes / "add-login/tasks.md"
++        path.write_text(TASKS.replace("1.2 Wire the API", "1.2 Wire the new API"))
++        with self.assertRaisesRegex(openspec.OpenSpecError, "changed"):
++            openspec.toggle_task(self.root, task["id"])
++        for forged in ("../x:1:aaaaaaaaaaaa", "add-login:x:aaaaaaaaaaaa", "archive:1:aaaaaaaaaaaa", None):
++            with self.assertRaises(openspec.OpenSpecError):
++                openspec.toggle_task(self.root, forged)
++
++    def test_archive_runs_openspec_with_yes_in_the_root(self):
++        bin_dir = self.root / "bin"
++        bin_dir.mkdir()
++        log = self.root / "args"
++        fake = bin_dir / "openspec"
++        fake.write_text('#!/bin/sh\npwd > "%s"\necho "$@" >> "%s"\necho "Change archived"\n' % (log, log))
++        fake.chmod(0o755)
++        env = {"PATH": str(bin_dir) + ":/usr/bin:/bin"}
++        self.assertEqual(openspec.archive(self.root, "add-login", env), "Archived add-login")
++        self.assertEqual(log.read_text().split("\n")[:2], [str(self.root), "archive add-login --yes"])
++        with self.assertRaisesRegex(openspec.OpenSpecError, "no longer exists"):
++            openspec.archive(self.root, "missing", env)
++        with self.assertRaisesRegex(openspec.OpenSpecError, "Invalid"):
++            openspec.archive(self.root, "archive", env)
++
++    def test_archive_reports_cli_failure_and_missing_cli(self):
++        bin_dir = self.root / "bin"
++        bin_dir.mkdir()
++        fake = bin_dir / "openspec"
++        fake.write_text('#!/bin/sh\necho "\033[31mValidation failed\033[0m" >&2\nexit 1\n')
++        fake.chmod(0o755)
++        with self.assertRaisesRegex(openspec.OpenSpecError, "^Validation failed$"):
++            openspec.archive(self.root, "add-login", {"PATH": str(bin_dir)})
++        with self.assertRaisesRegex(openspec.OpenSpecError, "Install the openspec CLI"):
++            openspec.archive(self.root, "add-login", {"PATH": str(self.root / "empty")})
++
++
++if __name__ == "__main__":
++    unittest.main()
++
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace"))
++
++
++class ShellSourceTest(unittest.TestCase):
++    def test_shell_project_follows_the_shell_directory(self):
++        import subprocess
++        from project import ProjectState
++        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, \
++                tempfile.TemporaryDirectory() as state:
++            child = subprocess.Popen(["/bin/sleep", "30"], cwd=second)
++            try:
++                project = ProjectState(first, child.pid, state, provider="shell", command_path="/usr/bin:/bin")
++                project.refresh()
++                self.assertEqual(project.cwd, os.path.realpath(second))
++            finally:
++                child.kill()
++                child.wait()
++
++    def test_explicit_show_enrolls_a_plain_shell(self):
++        import enroll
++        self.assertIn("fish", enroll.SHELLS)
++        self.assertIn("zsh", enroll.SHELLS)
+diff --git a/tests/test_project.py b/tests/test_project.py
+index 68e3620..561e8e6 100644
+--- a/tests/test_project.py
++++ b/tests/test_project.py
+@@ -56,6 +56,40 @@ class ProjectTests(unittest.TestCase):
+         self.git("add", "--all")
+         self.git("commit", "-m", "initial")
+ 
++    def test_sidebar_file_actions_are_literal_and_separate_index_from_worktree(self):
++        self.repository()
++        path = self.repo / ":(glob)*.txt"
++        path.write_text("first\n")
++        (self.repo / "tracked.txt").write_text("other\n")
++
++        def rows():
++            self.state.invalidate_git()
++            return [r for r in self.state.refresh()["changes"]["rows"] if r["path"] == path.name]
++
++        key = rows()[0]["id"]
++        action = self.state.file_action
++        self.assertIn("+first", action("git-preview", key)["text"])
++        action("git-stage", key)
++        self.assertEqual(self.git("diff", "--cached", "--name-only").strip(), path.name.encode())
++        with self.assertRaises(project.ProjectError):
++            action("git-stage", key)
++        path.write_text("second\n")
++        index, work = rows()
++        self.assertIn("+first", action("git-preview", index["id"])["text"])
++        self.assertIn("+second", action("git-preview", work["id"])["text"])
++        action("git-unstage", index["id"])
++        self.assertEqual(path.read_text(), "second\n")
++        self.assertEqual(self.git("diff", "--cached", "--name-only"), b"")
++
++    def test_sidebar_unstage_before_first_commit(self):
++        self.git("init", "--initial-branch=topic")
++        path = self.repo / "new"
++        path.write_text("new")
++        self.git("add", "new")
++        key = self.state.refresh()["changes"]["rows"][0]["id"]
++        self.state.file_action("git-unstage", key)
++        self.assertEqual(self.git("status", "--porcelain").strip(), b"?? new")
++
+     def test_non_repository_does_not_invent_branch(self):
+         snapshot = self.state.refresh()
+         self.assertFalse(snapshot["git"])
+diff --git a/tests/test_restore.lua b/tests/test_restore.lua
+index 3f1d4dc..8d36426 100644
+--- a/tests/test_restore.lua
++++ b/tests/test_restore.lua
+@@ -24,7 +24,7 @@ local function clone(value)
+ end
+ 
+ local function has(node, id)
+-  return node and ((node.block_id == id) or
++  return node and ((node.block_id == id) or (node.split and node.split.split_id == id) or
+     (node.split and (has(node.split.before, id) or has(node.split.after, id))))
+ end
+ 
+@@ -38,10 +38,13 @@ local function remove(node, id)
+   return node
+ end
+ 
++local split_serial = 0
+ local function insert(node, id, fresh, args)
+-  if node.block_id then
+-    if node.block_id ~= id then return node end
+-    return { split = { direction = args.direction, ratio = args.ratio,
++  local here = node.block_id == id or (node.split and node.split.split_id == id)
++  if node.block_id or here then
++    if not here then return node end
++    split_serial = split_serial + 1
++    return { split = { split_id = "split-" .. split_serial, direction = args.direction, ratio = args.ratio,
+       before = args.side == "before" and fresh or node,
+       after = args.side == "before" and node or fresh } }
+   end
+@@ -177,6 +180,14 @@ local function make_env(view, processes, id_prefix)
+       w.focused_block_id, view.active_window_id = args.block_id, w.window_id
+       return {}
+     end
++    if method == "session.zoom_block" then
++      for _, w in ipairs(view.windows) do
++        if w.window_id == args.window_id and args.zoom == false then
++          w.tiled_zoomed_block_id, w.zoomed_block_id = nil, nil
++        end
++      end
++      return {}
++    end
+     error("unexpected API " .. tostring(method))
+   end
+ 
+@@ -556,4 +567,173 @@ do
+     "reclaims orphaned rex-workspace-panel beside anchor instead of leaving a frozen duplicate")
+ end
+ 
++-- 13. The sidebar takes the window's right edge, beside every pane, and restores a zoomed pane first.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "main", tiled_zoomed_block_id = "main", zoomed_block_id = "main",
++      layers = { { layer_id = "tiled",
++        blocks = { { block_id = "main", label = "shell" }, { block_id = "other", label = "shell" }, { block_id = "low", label = "shell" } },
++        layout = { split = { split_id = "split-root", direction = "horizontal", ratio = 0.5,
++          before = { split = { split_id = "split-left", direction = "vertical", ratio = 0.5, before = block("main"), after = block("low") } },
++          after = block("other") } } } } }
++  } }
++  local env = make_env(view, { main = { foreground = { pid = 101 } } })
++  env.c:event { type = "source", root = "/private/root-edge", source = make_source({ pid = 101 }) }
++  local s = env.c.roots["/private/root-edge"]
++  local root = view.windows[1].layers[1].layout.split
++  check(s.panel and root.after.block_id == s.panel and root.before.split and root.before.split.split_id == "split-root",
++    "sidebar splits the whole window layout and sits at its right edge")
++  check(math.abs(root.ratio - 0.8) < 1e-9, "sidebar takes its configured share of the window width")
++  check(view.windows[1].tiled_zoomed_block_id == nil, "a zoomed pane is restored before the sidebar opens")
++end
++
++-- 14. Focus moves the sidebar to the focused agent pane; a moved pane takes its sidebar along.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "a", layers = { { layer_id = "tiled",
++      blocks = { { block_id = "a", label = "shell" }, { block_id = "b", label = "shell" } },
++      layout = { split = { split_id = "split-ab", direction = "horizontal", ratio = 0.5, before = block("a"), after = block("b") } } } } },
++    { window_id = "next", label = "Next", focused_block_id = "c", layers = { { layer_id = "tiled-next",
++      blocks = { { block_id = "c", label = "shell" } }, layout = block("c") } } },
++  } }
++  local env = make_env(view, { a = { foreground = { pid = 101 } }, b = { foreground = { pid = 102 } },
++    c = { foreground = { pid = 103 } } })
++  env.c:event { type = "source", root = "/private/root-a", source = make_source({ pid = 101, anchor = "a", sessionId = "a" }) }
++  local hidden_b = make_source({ pid = 102, anchor = "b", sessionId = "b" }); hidden_b.display.action = "hide"
++  env.c:event { type = "source", root = "/private/root-b", source = hidden_b }
++  local hidden_c = make_source({ pid = 103, anchor = "c", sessionId = "c" }); hidden_c.display.action = "hide"
++  env.c:event { type = "source", root = "/private/root-c", source = hidden_c }
++  local sa, sb, sc = env.c.roots["/private/root-a"], env.c.roots["/private/root-b"], env.c.roots["/private/root-c"]
++  check(sa.panel and not sa.hidden and not sb.panel, "only the first agent has a sidebar")
++  view.windows[1].focused_block_id = "b"
++  env.c:layout_changed("session")
++  check(sb.panel and not sb.hidden and sa.hidden and not env.locate(sa.panel or "none"),
++    "focusing another agent pane switches the sidebar to its workspace")
++  local root = view.windows[1].layers[1].layout.split
++  check(root.after.block_id == sb.panel, "the switched sidebar stays at the window's right edge")
++  view.active_window_id = "next"
++  env.c:layout_changed("session")
++  check(sc.panel and not sc.hidden and sb.hidden and env.locate(sc.panel).window_id == "next",
++    "switching to another window moves the sidebar to that window's agent")
++  view.active_window_id, view.windows[2].focused_block_id = "next", "c"
++  local w1 = view.windows[1].layers[1]
++  w1.layout = { split = { split_id = "split-cb", direction = "horizontal", ratio = 0.5, before = block("c"), after = block("b") } }
++  view.windows[2].layers[1].layout = remove(view.windows[2].layers[1].layout, "c")
++  view.windows[2].layers[1].layout = view.windows[2].layers[1].layout or block("filler")
++  view.active_window_id, view.windows[1].focused_block_id = "work", "c"
++  env.c:layout_changed("session")
++  check(sc.panel and not sc.hidden and env.locate(sc.panel).window_id == "work",
++    "a pane moved to another window takes its sidebar along")
++  view.windows[1].tiled_zoomed_block_id, view.windows[1].focused_block_id = "b", "b"
++  env.c:layout_changed("session")
++  check(sb.hidden and not sc.hidden and view.windows[1].tiled_zoomed_block_id == "b",
++    "focus moving to a zoomed pane keeps the zoom and the current sidebar")
++  view.windows[1].tiled_zoomed_block_id, view.windows[1].focused_block_id = "c", "c"
++  env.c:event { type = "request", root = "/private/root-c", view = "panel", request = { type = "show" } }
++  check(view.windows[1].tiled_zoomed_block_id == nil and not sc.hidden, "showing an open sidebar leaves a zoomed pane")
++end
++
++-- 15. A newly opened sidebar slides in from the right edge to its width.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "main", layers = { { layer_id = "tiled",
++      blocks = { { block_id = "main", label = "shell" } }, layout = block("main") } } } } }
++  local env = make_env(view, { main = { foreground = { pid = 101 } } })
++  local queue = {}
++  env.c.api.after = function(_, fn) queue[#queue + 1] = fn end
++  env.c:event { type = "source", root = "/private/root-slide", source = make_source({ pid = 101 }) }
++  local split = view.windows[1].layers[1].layout.split
++  local ratios = { split.ratio }
++  while #queue > 0 do
++    table.remove(queue, 1)()
++    ratios[#ratios + 1] = split.ratio
++  end
++  local increasing = true
++  for i = 2, #ratios do if ratios[i] > ratios[i - 1] then increasing = false end end
++  check(ratios[1] > 0.95 and #ratios >= 4 and increasing and math.abs(ratios[#ratios] - 0.8) < 1e-9,
++    "sidebar opens narrow at the right edge and widens leftward to its width")
++end
++
++-- 16. Rex equalizing three columns (1/3 each) restores the sidebar width.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "main", layers = { { layer_id = "tiled",
++      blocks = { { block_id = "main", label = "shell" }, { block_id = "side", label = "shell" } },
++      layout = { split = { split_id = "split-ms", direction = "horizontal", ratio = 0.5, before = block("main"), after = block("side") } } } } } } }
++  local env = make_env(view, { main = { foreground = { pid = 101 } } })
++  env.c:event { type = "source", root = "/private/root-eq", source = make_source({ pid = 101 }) }
++  local root = view.windows[1].layers[1].layout.split
++  root.ratio, root.before.split.ratio = 2 / 3, 0.5
++  env.c:layout_changed("session")
++  check(math.abs(root.ratio - 0.8) < 1e-9, "an equalized three-column layout gets the sidebar width back")
++  root.ratio = 0.7
++  env.c:layout_changed("session")
++  check(math.abs(root.ratio - 0.7) < 1e-9, "a manual sidebar width is kept")
++end
++
++-- 17. Per-tab shortcuts: open on a tab, switch tabs, close from the active tab.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "main", layers = { { layer_id = "tiled",
++      blocks = { { block_id = "main", label = "shell" } }, layout = block("main") } } } } }
++  local env = make_env(view, { main = { foreground = { pid = 101 } } })
++  local hidden = make_source({ pid = 101 }); hidden.display.action = "hide"
++  env.c:event { type = "source", root = "/private/root-tab", source = hidden }
++  local s = env.c.roots["/private/root-tab"]
++  local function toggle(tab)
++    env.c:event { type = "request", root = "/private/root-tab", view = "panel", request = { type = "toggle", tab = tab } }
++  end
++  local function published_tab()
++    local last
++    for _, m in ipairs(env.messages) do
++      if m.type == "write" and m.name == "view.json" then last = m.data and m.data.tab end
++    end
++    return last
++  end
++  toggle("openspec")
++  check(s.panel and not s.hidden and s.tab == "openspec", "the OpenSpec shortcut opens the sidebar on its tab")
++  local panel = s.panel
++  toggle("git")
++  check(s.panel == panel and not s.hidden and s.tab == "git", "the other shortcut switches tabs without closing")
++  toggle("git")
++  check(s.hidden, "the active tab's shortcut closes the sidebar")
++  env.c:event { type = "request", root = "/private/root-tab", view = "panel", request = { type = "select-tab", tab = "openspec" } }
++  check(s.tab == "openspec", "a tab clicked in the panel is remembered")
++  _ = published_tab
++end
++
++-- 18. Following focus replaces the sidebar in place: the other panes never resize.
++do
++  local view = { active_window_id = "work", windows = {
++    { window_id = "work", label = "Work", focused_block_id = "a", layers = { { layer_id = "tiled",
++      blocks = { { block_id = "a", label = "shell" }, { block_id = "b", label = "shell" } },
++      layout = { split = { split_id = "split-ab", direction = "horizontal", ratio = 0.5, before = block("a"), after = block("b") } } } } } } }
++  local env = make_env(view, { a = { foreground = { pid = 101 } }, b = { foreground = { pid = 102 } } })
++  env.c:event { type = "source", root = "/private/root-sa", source = make_source({ pid = 101, anchor = "a", sessionId = "a" }) }
++  local hidden_b = make_source({ pid = 102, anchor = "b", sessionId = "b" }); hidden_b.display.action = "hide"
++  env.c:event { type = "source", root = "/private/root-sb", source = hidden_b }
++  local sa, sb = env.c.roots["/private/root-sa"], env.c.roots["/private/root-sb"]
++  sa.tab = "openspec"
++  local layer = view.windows[1].layers[1]
++  local stable = true
++  local call = env.c.api.call
++  env.c.api.call = function(method, args)
++    local result, err = call(method, args)
++    local root = layer.layout.split
++    local left = root and root.before
++    if not (root and math.abs(root.ratio - 0.8) < 1e-9 and left.split and left.split.split_id == "split-ab"
++        and not has(root.after, "a") and not has(root.after, "b")) then
++      stable = false
++    end
++    return result, err
++  end
++  view.windows[1].focused_block_id = "b"
++  env.c:layout_changed("session")
++  env.c.api.call = call
++  check(sb.panel and not sb.hidden and sa.hidden and layer.layout.split.after.block_id == sb.panel,
++    "focus moves the sidebar to the other pane's workspace")
++  check(stable, "the other panes keep their size while the sidebar is replaced")
++  check(sb.tab == "openspec", "the sidebar keeps its tab when it follows focus")
++end
++
+ print("Rex restore recovery checks passed: " .. tostring(checks.count))
+diff --git a/tests/test_worker.py b/tests/test_worker.py
+index 5126b69..836af40 100644
+--- a/tests/test_worker.py
++++ b/tests/test_worker.py
+@@ -840,6 +840,43 @@ class ProjectWorkerTests(Fixture):
+         self.assertEqual((self.repo / "tracked").read_text(), "working\n")
+         self.assertEqual(self.git("log", "-1", "--format=%s").strip(), b"explicit message")
+ 
++    def test_git_file_snapshot_actions(self):
++        self.repository()
++        (self.repo / "feature.txt").write_text("New file\n")
++        slot = self.observe()
++        key = slot.snapshot["changes"]["rows"][0]["id"]
++        preview = self.action({"type": "git-preview", "id": key})
++        self.assertIn("+New file", preview["text"])
++        self.assertNotIn("error", self.action({"type": "git-stage", "id": key}))
++        self.pump(lambda: slot.snapshot["changes"]["staged"] == 1)
++        self.assertEqual(self.git("diff", "--cached", "--name-only").strip(), b"feature.txt")
++        with self.assertRaises(ValueError):
++            self.watcher.command({"type": "project", "root": str(self.root), "request": {"type": "git-stage", "id": key}})
++
++    def test_openspec_task_toggle_is_validated_against_the_snapshot(self):
++        change = self.repo / "openspec/changes/add-login"
++        change.mkdir(parents=True)
++        (change / "tasks.md").write_text("- [ ] 1.1 Wire the API\n")
++        slot = self.observe()
++        spec = slot.snapshot["openspec"]
++        self.assertEqual([(c["name"], c["done"], c["total"]) for c in spec["changes"]], [("add-login", 0, 1)])
++        task = spec["changes"][0]["tasks"][0]
++        with self.assertRaisesRegex(ValueError, "project changed"):
++            self.watcher.command({"type": "project", "root": str(self.root), "request": {
++                "type": "openspec-archive", "id": "add-login", "root": "/other"}})
++        preview = self.action({"type": "openspec-document", "id": "add-login/tasks.md", "root": spec["root"]})
++        self.assertTrue(preview["markdown"])
++        self.assertIn("Wire the API", preview["text"])
++        response = self.action({"type": "openspec-toggle-task", "id": task["id"], "root": spec["root"]})
++        self.assertEqual(response, {"type": "notice", "text": "Task completed"})
++        self.assertEqual((change / "tasks.md").read_text(), "- [x] 1.1 Wire the API\n")
++        for request in ({"type": "openspec-toggle-task", "id": "add-login:0:aaaaaaaaaaaa"},
++                        {"type": "openspec-archive", "id": "missing"},
++                        {"type": "openspec-archive", "id": None}):
++            request["root"] = spec["root"]
++            with self.assertRaises(ValueError):
++                self.watcher.command({"type": "project", "root": str(self.root), "request": request})
++
+     def test_curated_script_execution_is_explicit_validated_and_survives_forget(self):
+         slot = self.observe()
+         marker = self.repo / "ran"
+diff --git a/workspace/enroll.py b/workspace/enroll.py
+index 66a5c27..1056846 100755
+--- a/workspace/enroll.py
++++ b/workspace/enroll.py
+@@ -29,6 +29,9 @@ BREW_PREFIXES = (Path("/opt/homebrew"), Path("/usr/local"))
+ OMP_CLI = "source/packages/coding-agent/src/cli.ts"
+ 
+ 
++SHELLS = frozenset({"fish", "zsh", "bash", "sh", "dash", "ksh", "tcsh", "nu", "xonsh", "elvish"})
++
++
+ def _under_brew(path, *families):
+     for prefix in BREW_PREFIXES:
+         resolved_prefix = prefix.resolve() if prefix.exists() else prefix
+@@ -459,8 +462,11 @@ def foreground(binary, session, anchor, environment, *, auto=False):
+         pi_owner = pi_foreground(owner)
+         if pi_owner is not None:
+             owner, provider = pi_owner, "pi"
++    if provider is None and not auto and owner.get("script") is None and Path(path).name in SHELLS:
++        # An explicit Show on a plain shell follows the shell's directory.
++        provider = "shell"
+     if provider is None:
+-        raise ValueError("foreground is not a recognized coding agent; ordinary terminals are not enrolled")
++        raise ValueError("foreground is not a recognized coding agent or shell; ordinary terminals are not enrolled while a program runs")
+     cwd = owner.get("cwd")
+     if not absolute(cwd) or not Path(cwd).is_dir() or not os.access(cwd, os.R_OK | os.X_OK):
+         raise ValueError("foreground cwd is unavailable; no workspace was created")
+diff --git a/workspace/lua/block.lua b/workspace/lua/block.lua
+index fdcdddd..b438807 100644
+--- a/workspace/lua/block.lua
++++ b/workspace/lua/block.lua
+@@ -103,7 +103,7 @@ local function entry_enabled(project, id)
+   return false
+ end
+ 
+-local function build_rows(snap, collapsed, width, open_menu, pending_script)
++local function build_rows(snap, collapsed, width, open_menu, pending_script, archive_armed)
+   local rows = {}
+   local function add(row)
+     rows[#rows + 1] = row
+@@ -156,7 +156,7 @@ local function build_rows(snap, collapsed, width, open_menu, pending_script)
+ 
+   local project = type(snap.project) == "table" and snap.project or {}
+   local main = type(snap.main) == "table" and snap.main or {}
+-  local cwd = clean(project.cwd or main.cwd or "", true)
++  local cwd = clean(project.root or project.cwd or main.cwd or "", true)
+   local title = cwd:match("([^/]+)/?$") or (cwd ~= "" and cwd or "Workspace")
+   local subtitle = clean(project.branch, true)
+   if subtitle == "" and project.git == true then
+@@ -167,13 +167,64 @@ local function build_rows(snap, collapsed, width, open_menu, pending_script)
+     local host = clean(project.host, true)
+     if host ~= "" then subtitle = host end
+   end
+-  add({
+-    text = "▌ " .. title,
+-    role = "project",
+-    id = "header",
+-    detail = subtitle ~= "" and subtitle or nil,
+-    detail_role = "muted",
+-  })
++  local spec_tab = snap.tab == "openspec"
++  plain(spec_tab and "  Git       [ OpenSpec ]" or "  [ Git ]       OpenSpec", "project", "tabs")
++  plain("  " .. title, "heading", "header")
++  plain("  ⎇ " .. subtitle, "accent", "branch")
++  plain("  " .. string.rep("─", math.max(0, width - 2)), "muted", "rule")
++
++  if spec_tab then
++    local spec = type(project.openspec) == "table" and project.openspec or nil
++    if spec and entry_enabled(project, "openspec") then
++      local changes = {}
++      for _, change in ipairs(type(spec.changes) == "table" and spec.changes or {}) do
++        if type(change) == "table" and type(change.name) == "string" then changes[#changes + 1] = change end
++      end
++      if group("openspec", "OpenSpec", #changes) then
++        if #changes == 0 then plain("  No active changes", "muted", "openspec:empty") end
++        for _, change in ipairs(changes) do
++          local name = clean(change.name, true)
++          local done, total = tonumber(change.done) or 0, tonumber(change.total) or 0
++          local open = collapsed["osopen:" .. change.name] == true
++          local progress = type(change.error) == "string" and "error" or (total == 0 and "draft" or string.format("%d/%d", done, total))
++          add({
++            text = (open and "▾ " or "▸ ") .. name,
++            role = "text",
++            id = "openspec-change:" .. change.name,
++            detail = progress .. "  " .. (archive_armed == change.name and "A confirm" or "A archive"),
++            detail_role = archive_armed == change.name and "error" or ((total > 0 and done == total) and "good" or "warn"),
++            action = { type = "toggle", id = "osopen:" .. change.name },
++            change = change.name,
++          })
++          if open then
++            if type(change.error) == "string" then
++              plain("    " .. clean(change.error, true), "error", "openspec-error:" .. change.name)
++            end
++            for _, doc in ipairs(change.documents or {}) do
++              local id = name .. "/" .. doc
++              add({ text = "  ↗ " .. clean(doc, true), role = "accent", id = "doc:" .. id,
++                action = { type = "openspec-document", id = id, root = spec.root } })
++            end
++            local tasks = type(change.tasks) == "table" and change.tasks or {}
++            if #tasks == 0 then plain("    No tasks", "muted", "openspec-empty:" .. change.name) end
++            for _, task in ipairs(tasks) do
++              if type(task) == "table" and type(task.id) == "string" then
++                add({
++                  text = (task.done == true and "✓ " or "○ ") .. clean(task.text, true),
++                  role = task.done == true and "muted" or "text",
++                  id = "openspec-task:" .. task.id,
++                  action = { type = "openspec-toggle-task", id = task.id, root = spec.root },
++                })
++              end
++            end
++          end
++        end
++      end
++    end
++
++    if not spec then plain("  No OpenSpec changes here", "muted", "no-spec") end
++    return rows
++  end
+ 
+   if entry_enabled(project, "editor") then
+     local editor = type(project.editor) == "table" and project.editor or nil
+@@ -351,6 +402,26 @@ local function build_rows(snap, collapsed, width, open_menu, pending_script)
+     end
+   end
+ 
++  if entry_enabled(project, "changes") and project.git then
++    local files = (project.changes or {}).rows or {}
++    for _, section in ipairs({
++      { "Conflicts", "U", "error" }, { "Modified", "MT", "warn" }, { "Added", "?AC", "good" },
++      { "Renamed", "R", "merged" }, { "Deleted", "D", "error" },
++    }) do
++      local matches = {}
++      for _, file in ipairs(files) do
++        if section[2]:find(file.code, 1, true) then matches[#matches + 1] = file end
++      end
++      if #matches > 0 and group(section[1], section[1], #matches) then
++        for _, file in ipairs(matches) do
++          add({ text = file.code .. "  " .. clean(file.path, true), role = section[3], id = "file:" .. file.id,
++            detail = file.staged and "staged −" or (file.code ~= "U" and "+" or nil),
++            action = { type = "git-preview", id = file.id }, file = file })
++        end
++      end
++    end
++  end
++
+   local history = type(project.history) == "table" and project.history or {}
+   if entry_enabled(project, "history") and #history > 0 and group("history", "History", #history) then
+     for _, commit in ipairs(history) do
+@@ -614,6 +685,16 @@ local function load_snapshot(self, force, is_create)
+     end
+     return false
+   end
++  local prev = self.cache.snap or {}
++  local old_root = ((prev.project or {}).openspec or {}).root
++  if old_root ~= ((data.project or {}).openspec or {}).root or prev.tab ~= data.tab
++      or (prev.project or {}).root ~= (data.project or {}).root then
++    self.cache.archive_armed, self.cache.notice, self.cache.offset = nil, "", 0
++    self.state.focus_id, self.cache.commit_field = nil, nil
++    for key in pairs(self.state.collapsed) do
++      if key:match("^osopen:") then self.state.collapsed[key] = nil end
++    end
++  end
+   self.cache.ever_open = true
+   self.cache.snap = data
+   local project = type(data.project) == "table" and data.project or {}
+@@ -628,7 +709,7 @@ local function load_snapshot(self, force, is_create)
+     table.sort(sig_parts)
+     local sig = table.concat(sig_parts, ",")
+     if self.state.default_expanded_sig ~= sig then
+-      for _, g in ipairs({ "pr", "history", "agents", "scripts", "servers", "views" }) do
++      for _, g in ipairs({ "pr", "history", "openspec", "agents", "scripts", "servers", "views" }) do
+         self.state.collapsed[g] = (not expanded_set[g]) or nil
+       end
+       self.state.default_expanded_sig = sig
+@@ -657,7 +738,8 @@ local function ensure_rows(self, width)
+   width = math.max(12, width or self.cache.width or 30)
+   if self.cache.dirty or self.cache.width ~= width or not self.cache.rows then
+     self.cache.width = width
+-    self.cache.rows = build_rows(self.cache.snap, self.state.collapsed, width, self.cache.open_menu, self.cache.pending_script)
++    self.cache.rows = build_rows(self.cache.snap, self.state.collapsed, width, self.cache.open_menu, self.cache.pending_script,
++      self.cache.archive_armed)
+     self.cache.dirty = false
+     local focus_id = self.state.focus_id
+     local found = false
+@@ -692,8 +774,9 @@ end
+ local function scroll_to_row(self, row_idx)
+   local avail = math.max(1, (self.cache.height or 24) - 1)
+   local offset = self.cache.offset or 0
+-  if row_idx - 1 < offset then
+-    self.cache.offset = math.max(0, row_idx - 2)
++  local pinned = avail >= 7 and self.cache.rows[1].id == "tabs" and 4 or 0
++  if row_idx - 1 < offset + pinned then
++    self.cache.offset = math.max(0, row_idx - 1 - pinned)
+   elseif row_idx > offset + avail then
+     self.cache.offset = row_idx - avail
+   end
+@@ -713,13 +796,7 @@ local function move_focus(self, delta)
+   local next_pos = math.max(1, math.min(#indices, cur_pos + delta))
+   local row_idx = indices[next_pos]
+   self.state.focus_id = rows[row_idx].id
+-  local avail = math.max(1, (self.cache.height or 24) - 1)
+-  local offset = self.cache.offset or 0
+-  if row_idx - 1 < offset then
+-    self.cache.offset = row_idx - 1
+-  elseif row_idx > offset + avail then
+-    self.cache.offset = row_idx - avail
+-  end
++  scroll_to_row(self, row_idx)
+   self:redraw()
+ end
+ 
+@@ -729,6 +806,7 @@ local function row_section(row)
+   elseif id == "group:pr" or id:match("^pr:") then return "pr"
+   elseif id == "group:git" or id == "changes" or id == "commit" then return "git"
+   elseif id == "group:history" or id:match("^history:") then return "history"
++  elseif id == "group:openspec" or id:match("^openspec%-") then return "openspec"
+   elseif id == "group:agents" or id:match("^agent:") or id:match("^subagent:") then return "agents"
+   elseif id == "group:scripts" or id:match("^script:") or id == "add-script" then return "scripts"
+   elseif id == "group:servers" or id:match("^server:") then return "servers"
+@@ -961,7 +1039,7 @@ rex.block_type({
+         local msg = clean(self.cache.commit_field.text, true)
+         self.cache.commit_field = nil
+         if msg ~= "" then
+-          emit_action(self, { type = "commit", message = msg })
++          emit_action(self, { type = "commit", message = msg, root = self.cache.snap.project.root })
+         else
+           self.cache.notice = "Enter a commit message"
+           self.cache.notice_error = true
+@@ -1004,6 +1082,10 @@ rex.block_type({
+       return
+     end
+ 
++    if k ~= "A" and self.cache.archive_armed then
++      self.cache.archive_armed, self.cache.notice, self.cache.dirty = nil, "", true
++      self:redraw()
++    end
+     if self.cache.show_help then
+       if k == "?" or k == "escape" or k == "esc" or k == "q" or k == "enter" or k == "return" then
+         self.cache.show_help = false
+@@ -1050,10 +1132,25 @@ rex.block_type({
+       move_focus(self, 1)
+     elseif k == "k" or k == "up" then
+       move_focus(self, -1)
+-    elseif k == "tab" or k == "]" then
++    elseif k == "1" or k == "2" or k == "[" or k == "]" then
++      local other = (self.cache.snap or {}).tab == "openspec" and "git" or "openspec"
++      emit_action(self, { type = "select-tab", tab = k == "1" and "git" or k == "2" and "openspec" or other })
++    elseif k == "tab" then
+       jump_section_step(self, 1)
+-    elseif k == "shift+tab" or k == "backtab" or k == "[" then
++    elseif k == "shift+tab" or k == "backtab" then
+       jump_section_step(self, -1)
++    elseif (self.cache.snap or {}).tab == "openspec" and (k == "a" or k == "v" or k == "x") then
++      local index = focus_index(self)
++      for i = index or 0, 1, -1 do
++        local change = self.cache.rows[i].change
++        if change then
++          local cmd = ({ a = "apply", v = "verify", x = "archive" })[k]
++          self:copy("/opsx:" .. cmd .. " " .. change)
++          self.cache.notice = "Copied /opsx:" .. cmd
++          self:redraw()
++          return
++        end
++      end
+     elseif k == "e" or k == "t" or k == "p" or k == "c" or k == "h" or k == "a" or k == "s" or k == "v" or k == "x" then
+       jump_to_shortcut(self, k)
+     elseif k == "pageup" then
+@@ -1064,6 +1161,21 @@ rex.block_type({
+       move_focus(self, -10000)
+     elseif k == "end" or k == "G" then
+       move_focus(self, 10000)
++    elseif k == "A" then
++      local _, row = focus_index(self)
++      if row and row.change then
++        if self.cache.archive_armed == row.change then
++          self.cache.archive_armed = nil
++          emit_action(self, { type = "openspec-archive", id = row.change, root = self.cache.snap.project.openspec.root })
++          self.cache.notice = "Archiving " .. row.change .. "…"
++        else
++          self.cache.archive_armed = row.change
++          self.cache.notice = "Press A again to archive " .. row.change
++        end
++        self.cache.notice_error = false
++        self.cache.dirty = true
++        self:redraw()
++      end
+     elseif k == "y" or k == "Y" then
+       copy_best(self)
+     elseif k == "r" then
+@@ -1091,7 +1203,9 @@ rex.block_type({
+     elseif k == "enter" or k == "return" or k == " " or k == "space" then
+       local _, row = focus_index(self)
+       if not row or not row.action then return end
+-      if row.action.type == "toggle" and row.action.id then
++      if row.file and row.file.code ~= "U" and (k == " " or k == "space") then
++        emit_action(self, { type = row.file.staged and "git-unstage" or "git-stage", id = row.file.id })
++      elseif row.action.type == "toggle" and row.action.id then
+         self.state.collapsed[row.action.id] = not self.state.collapsed[row.action.id] or nil
+         self.cache.dirty = true
+         self:redraw()
+@@ -1135,8 +1249,10 @@ rex.block_type({
+       local help_lines = {
+         { "▌ Keyboard shortcuts", "project" },
+         { "", "text" },
+-        { "Tab / ]     Next section", "text" },
+-        { "S-Tab / [   Prev section", "text" },
++        { "1 / 2       Git / OpenSpec", "text" },
++        { "Tab / S-Tab Next / prev section", "text" },
++        { "Space       Stage / unstage file", "text" },
++        { "A twice     Archive change", "text" },
+         { "e / t       Editor / Terminal", "text" },
+         { "p           Pull requests", "text" },
+         { "c           Changes / Commit", "text" },
+@@ -1169,8 +1285,9 @@ rex.block_type({
+     local offset = math.min(self.cache.offset or 0, max_offset)
+     self.cache.offset = offset
+ 
++    local pinned = avail >= 7 and rows[1] and rows[1].id == "tabs" and 4 or 0
+     for i = 1, avail do
+-      local row = rows[offset + i]
++      local row = rows[i <= pinned and i or offset + i]
+       if not row then break end
+       local focused = row.action ~= nil and row.id == self.state.focus_id and not has_input
+       local marker = ""
+diff --git a/workspace/lua/controller.lua b/workspace/lua/controller.lua
+index 43ac575..304ebc2 100644
+--- a/workspace/lua/controller.lua
++++ b/workspace/lua/controller.lua
+@@ -73,6 +73,26 @@ local function blocks(node, out)
+   return out
+ end
+ 
++local function contains(node, id)
++  for _, block in ipairs(blocks(node)) do
++    if block == id then return true end
++  end
++  return false
++end
++
++local function window_by_id(view, id)
++  for _, window in ipairs(view.windows or {}) do
++    if window.window_id == id then return window end
++  end
++end
++
++-- The sidebar starts this narrow and slides left to its width.
++local slide_start, slide_frames, slide_interval = 0.985, 6, 0.02
++
++local function sidebar_tab(value)
++  return (value == "git" or value == "openspec") and value or nil
++end
++
+ local function window_of(view, id)
+   for _, window in ipairs(view.windows or {}) do
+     for _, layer in ipairs(window.layers or {}) do
+@@ -636,7 +656,8 @@ function Controller:publish(state)
+     companions = state.companions or {},
+     scriptPanes = script_pane_list(state),
+     project = state.project or {}, agents = source.agents or {}, selected = state.selected,
+-    notice = state.notice, noticeError = state.notice_error, closed = state.hidden or self.stopping })
++    notice = state.notice, noticeError = state.notice_error, closed = state.hidden or self.stopping,
++    tab = state.tab or "git" })
+   self:sync_managed(state)
+ end
+ 
+@@ -1154,7 +1175,109 @@ function Controller:adopt(state, saved)
+   return true
+ end
+ 
++-- The whole tiled layout of the anchor's window, so the sidebar takes the
++-- window's right edge. A zoomed pane is restored first so the sidebar shows.
++function Controller:unzoom(state, window)
++  if window and (window.tiled_zoomed_block_id or window.zoomed_block_id) then
++    self:call("session.zoom_block", { session_id = state.source.session, window_id = window.window_id, zoom = false })
++    return true
++  end
++end
++
++function Controller:edge_anchor(state, window)
++  self:unzoom(state, window)
++  -- Re-read the layout: stale panels were closed and the zoom may have changed.
++  window = window_by_id(self:view(state), window.window_id) or window
++  for _, layer in ipairs(window.layers or {}) do
++    local root = layer.layout
++    if type(root) == "table" and contains(root, state.source.anchor) then
++      return root.block_id or (root.split and root.split.split_id) or state.source.anchor, window
++    end
++  end
++  return state.source.anchor, window
++end
++
++-- One sidebar per window: showing one root hides the others in that window.
++function Controller:yield_window(state, window_id)
++  for _, other in pairs(self.roots) do
++    if other ~= state and other.panel and not other.hidden and other.source.session == state.source.session
++        and other.window == window_id then
++      self:hide(other)
++    end
++  end
++end
++
++function Controller:slide(state)
++  local after = self.api.after
++  if not after then return self:apply_width(state) end
++  local panel, target = state.panel, 1 - state.width / 100
++  state.slide_token = (state.slide_token or 0) + 1
++  local token = state.slide_token
++  -- The slide owns the width until it ends; set-width cancels it.
++  state.width_applied = state.width
++  local function frame(index)
++    if state.slide_token ~= token or state.panel ~= panel or state.hidden then return end
++    local t = index / slide_frames
++    local eased = 1 - (1 - t) * (1 - t) * (1 - t)
++    local ok = pcall(self.call, self, "session.resize_pane", { session_id = state.source.session,
++      direction = "horizontal", before_block_id = state.source.anchor, after_block_id = panel,
++      ratio = slide_start + (target - slide_start) * eased })
++    if not ok then return end
++    if index < slide_frames then after(slide_interval, function() frame(index + 1) end) end
++  end
++  after(slide_interval, function() frame(1) end)
++end
++
++-- Follow focus: while a sidebar is open in a session, it follows the focused
++-- agent pane of the active window, and it moves with an agent pane that was
++-- moved to another window.
++function Controller:follow(session)
++  local visible, view = {}, nil
++  for _, state in pairs(self.roots) do
++    if state.source.session == session and state.panel and not state.hidden then visible[#visible + 1] = state end
++  end
++  if #visible == 0 then return end
++  view = self:call("session.view", { session_id = session })
++  view = view.view or view
++  for _, state in ipairs(visible) do
++    local home = window_of(view, state.source.anchor)
++    if home and state.window and home.window_id ~= state.window then
++      self:hide(state)
++      self:show(state, true, true)
++      return
++    end
++  end
++  local active = window_by_id(view, view.active_window_id)
++  local focused = active and active.focused_block_id
++  -- A zoomed pane stays zoomed; only an explicit show leaves the zoom.
++  if not focused or active.tiled_zoomed_block_id or active.zoomed_block_id then return end
++  local target
++  for _, state in pairs(self.roots) do
++    if state.source.session == session and state.source.anchor == focused then target = state end
++  end
++  if not target or (target.panel and not target.hidden) then return end
++  if os.time() < (target.follow_retry_at or 0) then return end
++  local from
++  for _, state in ipairs(visible) do
++    if state.window == active.window_id then from = state end
++  end
++  if from then
++    -- Keep the sidebar's size and tab when it moves to another pane.
++    if not target.width_override then target.width = from.width end
++    target.tab = from.tab
++  end
++  local ok, err = pcall(self.show, self, target, true, true, from)
++  if not ok then
++    target.follow_retry_at = os.time() + 10
++    error(err, 0)
++  end
++  for _, state in ipairs(visible) do
++    if state ~= target and state.panel and not state.hidden then self:hide(state) end
++  end
++end
++
+ function Controller:apply_width(state)
++  state.slide_token = (state.slide_token or 0) + 1
+   local view, window = self:valid_anchor(state)
+   if not state.panel or window_of(view, state.panel) ~= window then
+     error("The workspace panel is not beside its conversation", 0)
+@@ -1167,6 +1290,8 @@ end
+ 
+ function Controller:layout_changed(session, now)
+   now = now or os.time()
++  local ok, err = pcall(self.follow, self, session)
++  if not ok then self:log(err) end
+   local view
+   for _, state in pairs(self.roots) do
+     local panel = state.panel and not state.hidden and state.panel
+@@ -1197,12 +1322,13 @@ function Controller:layout_changed(session, now)
+   end
+ end
+ 
+-function Controller:show(state, keep_window)
++function Controller:show(state, keep_window, instant, swap_from)
+   local view, window = self:valid_anchor(state)
+   state.validated = true
+   if state.panel and window_of(view, state.panel) then
+     if not self:is_reclaimable_observer(state.source.session, state.panel, { tracked = true }) then
+       state.hidden = false
++      self:unzoom(state, window_of(view, state.panel))
+       self:apply_width(state)
+       self:observe(state, true)
+       self:publish(state)
+@@ -1261,38 +1387,38 @@ function Controller:show(state, keep_window)
+     end
+     moved = true
+   else
+-    local created
+-    if replace_panel then
+-      local in_place = false
+-      for _, layer in ipairs(window.layers or {}) do
+-        if ui.is_right_of(layer.layout, source.anchor, replace_panel) then
+-          in_place = true
+-          break
+-        end
+-      end
+-      if in_place then
+-        local ok_replace, result = pcall(self.call, self, "session.new_split", {
+-          session_id = source.session, anchor_id = replace_panel,
+-          direction = "horizontal", side = "after", ratio = 0.5,
+-          focus = false, layout = self:layout("panel", state, "Workspace") })
+-        if ok_replace and result and result.block_ids and result.block_ids[1] then
+-          created = result
+-        end
+-      end
+-      self:close_block(state, replace_panel)
+-    end
+-    if not created then
+-      created = self:call("session.new_split", { session_id = source.session,
+-        anchor_id = source.anchor, direction = "horizontal", side = "after", ratio = ratio,
++    if replace_panel then self:close_block(state, replace_panel) end
++    local swap = swap_from and swap_from ~= state and swap_from.panel and not swap_from.hidden
++      and window_of(view, swap_from.panel) == window and swap_from or nil
++    if swap then
++      -- Take over the open sidebar's place: split it nearly all to the new panel,
++      -- then close it, so the other panes never change size.
++      local created = self:call("session.new_split", { session_id = source.session,
++        anchor_id = swap.panel, direction = "horizontal", side = "after", ratio = 0.02,
+         focus = false, layout = self:layout("panel", state, "Workspace") })
++      state.panel, state.window = created.block_ids[1], window.window_id
++      self:yield_window(state, window.window_id)
++    else
++      self:yield_window(state, window.window_id)
++      local edge
++      edge, window = self:edge_anchor(state, window)
++      local created = self:call("session.new_split", { session_id = source.session,
++        anchor_id = edge, direction = "horizontal", side = "after", ratio = instant and ratio or slide_start,
++        focus = false, layout = self:layout("panel", state, "Workspace") })
++      state.panel, state.window = created.block_ids[1], window.window_id
++      state.sliding = not instant
+     end
+-    state.panel, state.window = created.block_ids[1], window.window_id
+   end
+   if state.unclosed then state.unclosed.panel = nil end
+   state.hidden = false
+   state.window_active = view.active_window_id == state.window
+   self:disown(state, state.panel)
+-  self:apply_width(state)
++  if state.sliding then
++    state.sliding = nil
++    self:slide(state)
++  else
++    self:apply_width(state)
++  end
+   self:observe(state)
+   self:sync_label(state)
+   self:refresh_companions(state)
+@@ -1449,7 +1575,7 @@ function Controller:preview(state, event)
+   elseif task then
+     self:write(state, "task.json", { v = 1, task = event.task })
+   else
+-    self:write(state, "preview.json", { v = 1, title = label, text = event.text or "", diff = true })
++    self:write(state, "preview.json", { v = 1, title = label, text = event.text or "", diff = true, markdown = event.markdown })
+   end
+   if state.preview then
+     -- Live output must not repeatedly steal focus from the user's current pane.
+@@ -1582,14 +1708,28 @@ function Controller:request(event)
+       end
+       self:emit(state, "project", { request = request })
+     elseif view ~= "panel" then error("This view is read-only", 0)
+-    elseif kind == "show" then self:show(state, request.keepWindow == true)
++    elseif kind == "show" then
++      state.tab = sidebar_tab(request.tab) or state.tab
++      self:show(state, request.keepWindow == true)
+     elseif kind == "hide" then self:hide(state)
+     elseif kind == "toggle" then
+-      if state.panel and window_of(self:view(state), state.panel) then
++      local tab = sidebar_tab(request.tab)
++      local open = state.panel and not state.hidden and window_of(self:view(state), state.panel)
++      if open and tab and tab ~= (state.tab or "git") then
++        -- The other tab's shortcut switches tabs instead of closing the sidebar.
++        state.tab = tab
++        self:publish(state)
++      elseif open then
+         self:hide(state)
+       else
++        state.tab = tab or state.tab
+         self:show(state, true)
+       end
++    elseif kind == "select-tab" then
++      local tab = sidebar_tab(request.tab)
++      if not tab then error("Unknown sidebar tab", 0) end
++      state.tab = tab
++      self:publish(state)
+     elseif kind == "set-width" then
+       local width = request.width
+       if type(width) ~= "number" or width % 1 ~= 0 or width < 15 or width > 35 then
+@@ -1616,7 +1756,8 @@ function Controller:request(event)
+     elseif kind == "open-terminal" then self:open_terminal(state)
+     elseif kind == "diff" or kind == "show-commit" or kind == "commit" or kind == "run-script" or kind == "run-script-terminal" or
+         kind == "stop-task" or kind == "open-editor" or kind == "set-editor" or kind == "open-url" or
+-        kind == "refresh-pr" then
++        kind == "git-preview" or kind == "git-stage" or kind == "git-unstage" or kind == "openspec-document" or
++        kind == "refresh-pr" or kind == "openspec-toggle-task" or kind == "openspec-archive" then
+       local allow_hidden = request.allowHidden == true
+         and (kind == "commit" or kind == "open-editor" or kind == "run-script")
+         and type(state.project) == "table" and next(state.project) ~= nil
+diff --git a/workspace/lua/init.lua b/workspace/lua/init.lua
+index 3237f76..2e3ef8c 100644
+--- a/workspace/lua/init.lua
++++ b/workspace/lua/init.lua
+@@ -86,6 +86,12 @@ return function(options)
+         return list
+     end
+ 
++    local function selection_payload(kind, chosen)
++        -- Rex 1.0.1 lacks rex.json.array and encodes empty Lua tables as objects.
++        if #chosen == 0 then return '{"type":' .. rex.json.encode(kind) .. ',"ids":[]}' end
++        return rex.json.encode({type = kind, ids = json_array(chosen)})
++    end
++
+     local function exec_json(argv, opts)
+         local result, err = rex.exec(argv, opts or {timeout = 5})
+         if not result or not result.ok then
+@@ -126,6 +132,13 @@ return function(options)
+                         "--scan-dir", scan_dir, "--session", ctx.session_id, "--anchor", ctx.block_id
+                     ), {timeout = 25})
+                     if not result or not result.ok then error(failure(result, err), 0) end
++                    if payload.tab then
++                        -- Enrollment opens the sidebar; then pick the requested tab.
++                        rex.exec(command(
++                            "request", "--module", module, "--state-dir", state_dir,
++                            "--session", ctx.session_id, "--anchor", ctx.block_id, "--view", "panel"
++                        ), {stdin = rex.json.encode({type = "select-tab", tab = payload.tab}), timeout = 4})
++                    end
+                 else
+                     error(message, 0)
+                 end
+@@ -182,6 +195,7 @@ return function(options)
+         commit = {title = "Commit Staged", subtitle = "Commit staged Git changes"},
+         history = {title = "History", subtitle = "Recent commits and their patches"},
+         pr = {title = "Pull Requests", subtitle = "GitHub PR status, checks, and comments"},
++        openspec = {title = "OpenSpec", subtitle = "Active changes, task progress, and archive"},
+         subagents = {title = "Subagents", subtitle = "Active and recent subagent runs"},
+         scripts = {title = "Project Scripts", subtitle = "Curated project commands"},
+         servers = {title = "Servers & Views", subtitle = "Detected local dev servers and companions"},
+@@ -191,6 +205,7 @@ return function(options)
+     local EXPANDABLE_META = {
+         pr = {title = "Pull Requests", subtitle = "Expand PR status rows by default"},
+         history = {title = "History", subtitle = "Expand recent Git commits by default"},
++        openspec = {title = "OpenSpec", subtitle = "Expand active OpenSpec changes by default"},
+         agents = {title = "Subagents", subtitle = "Expand subagents list by default"},
+         scripts = {title = "Project Scripts", subtitle = "Expand project scripts by default"},
+         servers = {title = "Servers", subtitle = "Expand local dev servers by default"},
+@@ -223,8 +238,8 @@ return function(options)
+         local installed_apps = type(data.installedApps) == "table" and data.installedApps or {}
+         local editor_labels = type(data.editorLabels) == "table" and data.editorLabels or {}
+         local agents = type(data.agents) == "table" and data.agents or {"claude", "codex", "opencode", "pi", "omp", "agy"}
+-        local entries = type(data.entries) == "table" and data.entries or {"editor", "terminal", "changes", "commit", "history", "pr", "subagents", "scripts", "servers", "tasks"}
+-        local expandable_groups = type(data.expandableGroups) == "table" and data.expandableGroups or {"pr", "history", "agents", "scripts", "servers", "views"}
++        local entries = type(data.entries) == "table" and data.entries or {"editor", "terminal", "changes", "commit", "history", "pr", "openspec", "subagents", "scripts", "servers", "tasks"}
++        local expandable_groups = type(data.expandableGroups) == "table" and data.expandableGroups or {"pr", "history", "openspec", "agents", "scripts", "servers", "views"}
+         local native_ui_supported = data.nativeUiSupported ~= false
+         local native_ui_reason = (type(data.nativeUiReason) == "string" and data.nativeUiReason ~= "")
+             and data.nativeUiReason or "Requires Rex 1.1+"
+@@ -240,7 +255,7 @@ return function(options)
+             local current_ui_mode = prefs.uiMode or "native"
+             local auto_set = to_set(prefs.autoShow)
+             local entry_set = to_set(prefs.entries)
+-            local expanded_set = to_set(prefs.defaultExpanded or {"pr", "agents", "scripts", "servers", "views"})
++            local expanded_set = to_set(prefs.defaultExpanded or {"pr", "openspec", "agents", "scripts", "servers", "views"})
+             local auto_count, entry_count, expanded_count = 0, 0, 0
+             for _, a in ipairs(agents) do if auto_set[a] then auto_count = auto_count + 1 end end
+             for _, e in ipairs(entries) do if entry_set[e] then entry_count = entry_count + 1 end end
+@@ -462,7 +477,7 @@ return function(options)
+                 })
+                 if type(chosen) == "table" then
+                     local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
+-                        stdin = rex.json.encode({type = "set-expanded", ids = json_array(chosen)}),
++                        stdin = selection_payload("set-expanded", chosen),
+                         timeout = 5,
+                     })
+                     if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.defaultExpanded = chosen end
+@@ -486,7 +501,7 @@ return function(options)
+                 })
+                 if type(chosen) == "table" then
+                     local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
+-                        stdin = rex.json.encode({type = "set-auto", ids = json_array(chosen)}),
++                        stdin = selection_payload("set-auto", chosen),
+                         timeout = 5,
+                     })
+                     if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.autoShow = chosen end
+@@ -510,7 +525,7 @@ return function(options)
+                 })
+                 if type(chosen) == "table" then
+                     local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
+-                        stdin = rex.json.encode({type = "set-entries", ids = json_array(chosen)}),
++                        stdin = selection_payload("set-entries", chosen),
+                         timeout = 5,
+                     })
+                     if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.entries = chosen end
+@@ -572,6 +587,23 @@ return function(options)
+         end
+     end
+ 
++    for _, tab in ipairs({ "git", "openspec" }) do
++        rex.action({
++            name = "rex_sidebar_" .. tab,
++            title = "Sidebar: " .. (tab == "git" and "Git" or "OpenSpec"),
++            category = "Sidebar",
++            run = function(ctx)
++                if not ctx.session_id or not ctx.block_id then error("Focus a Rex pane first.", 0) end
++                if ctx.server ~= nil then
++                    if options.remote_tool then return options.remote_tool(ctx, tab) end
++                    return forward_remote(ctx, "rex_sidebar_" .. tab)
++                end
++                send_panel_payload(ctx, {type = "toggle", tab = tab}, true)
++                return {action = "toggle", tab = tab}
++            end,
++        })
++    end
++
+     for _, action in ipairs({ "toggle", "show", "hide" }) do
+         local verb = action:sub(1, 1):upper() .. action:sub(2)
+         rex.action({
+diff --git a/workspace/lua/ui.lua b/workspace/lua/ui.lua
+index f995f5e..075209d 100644
+--- a/workspace/lua/ui.lua
++++ b/workspace/lua/ui.lua
+@@ -20,6 +20,12 @@ local function contains_block(node, id)
+         (contains_block(split.before, id) or contains_block(split.after, id)))
+ end
+ 
++local function columns(node, direction)
++    local split = type(node) == "table" and node.split
++    if not split or split.direction ~= direction then return 1 end
++    return columns(split.before, direction) + columns(split.after, direction)
++end
++
+ local function split_between(node, anchor, pane, direction)
+     local split = type(node) == "table" and node.split
+     if not split then return nil end
+@@ -34,8 +40,12 @@ function M.split_is_equal(view, anchor, pane, direction)
+     for _, window in ipairs(view.windows or {}) do
+         for _, layer in ipairs(window.layers or {}) do
+             local split = split_between(layer.layout, anchor, pane, direction)
+-            -- A pixel-aligned divider can report slightly less or more than 0.5.
+-            if split then return type(split.ratio) == "number" and math.abs(split.ratio - 0.5) < 0.01 end
++            -- Equalizing gives each of n columns 1/n, so the border sits at k/(k+1)
++            -- for k columns before it. A pixel-aligned divider can be slightly off.
++            if split then
++                local k = columns(split.before, direction)
++                return type(split.ratio) == "number" and math.abs(split.ratio - k / (k + 1)) < 0.01
++            end
+         end
+     end
+     return false
+diff --git a/workspace/native-panel/src/diff.rs b/workspace/native-panel/src/diff.rs
+index d1aecf4..95b64ec 100644
+--- a/workspace/native-panel/src/diff.rs
++++ b/workspace/native-panel/src/diff.rs
+@@ -7,11 +7,12 @@ use crate::diff_content::{parse_diff, DiffFile, Kind, Patch};
+ use crate::text::{clean, fit, wrap};
+ 
+ #[derive(Clone, Copy)]
+-enum Role { Text, Muted, Accent, Selected, Error, Good, Heading, Project }
++enum Role { Markdown(crate::markdown::MdStyle), Text, Muted, Accent, Selected, Error, Good, Heading, Project }
+ impl Role {
+     fn style(self) -> Style {
+         let base = Style::default().fg(Color::Reset).bg(Color::Reset);
+         match self {
++            Self::Markdown(style) => style.style(),
+             Self::Text => base,
+             Self::Muted => base.fg(Color::Indexed(8)),
+             Self::Accent => base.fg(Color::Indexed(6)),
+@@ -102,6 +103,7 @@ fn body_rows(file: Option<&DiffFile>, width: usize) -> (Vec<Row>, Vec<usize>) {
+ 
+ pub(super) struct Diff {
+     patch: Patch,
++    document: Option<String>,
+     title: String,
+     error: String,
+     loaded: bool,
+@@ -128,7 +130,7 @@ pub(super) struct Diff {
+ 
+ impl Diff {
+     pub(super) fn new() -> Self {
+-        Self { patch: Patch::default(), title: "Changes".into(), error: String::new(), loaded: false,
++        Self { patch: Patch::default(), document: None, title: "Changes".into(), error: String::new(), loaded: false,
+             partial: false, added: 0, removed: 0, selected: 0, rail_start: 0, rail_height: 0, rail_width: 0,
+             body_top: 0, held: None, top: 0, page: 1, cached_width: None, rows: Vec::new(), hunks: Vec::new(),
+             add_surface: None, remove_surface: None, origin: (0, 0), pending_copy: None, notice: String::new() }
+@@ -160,7 +162,8 @@ impl Diff {
+     pub(super) fn receive(&mut self, snapshot: Value) {
+         self.title = clean(snapshot.get("title").and_then(Value::as_str).unwrap_or_default(), true);
+         if self.title.is_empty() { self.title.push_str("Changes"); }
+-        self.patch = parse_diff(snapshot.get("text").unwrap_or(&Value::Null));
++        self.document = (snapshot["markdown"] == true).then(|| clean(snapshot["text"].as_str().unwrap_or(""), false));
++        self.patch = if self.document.is_some() { Patch::default() } else { parse_diff(&snapshot["text"]) };
+         self.partial = self.patch.notes.iter().any(|note| note.contains("截断") || note.to_ascii_lowercase().contains("truncat"));
+         self.added = self.patch.files.iter().map(|file| file.added).sum();
+         self.removed = self.patch.files.iter().map(|file| file.removed).sum();
+@@ -241,7 +244,13 @@ impl Diff {
+         if self.cached_width != Some(pane) {
+             self.cached_width = Some(pane);
+             (self.rows, self.hunks) = body_rows(files.get(self.selected), pane);
+-            if !self.error.is_empty() || files.get(self.selected).is_none() || self.selected == files.len().saturating_sub(1) && !self.patch.notes.is_empty() {
++            if let Some(text) = &self.document {
++                self.rows = crate::markdown::render(text, pane.max(1)).into_iter().map(|line| Row {
++                    parts: line.spans.into_iter().map(|s| Part {
++                        text: s.text, role: Role::Markdown(s.style), surface: None
++                    }).collect()
++                }).collect();
++            } else if !self.error.is_empty() || files.get(self.selected).is_none() || self.selected == files.len().saturating_sub(1) && !self.patch.notes.is_empty() {
+                 if !self.rows.is_empty() { self.rows.push(Row::plain("", Role::Text)); }
+                 if !self.error.is_empty() { append(&mut self.rows, &self.error, pane, Role::Error); }
+                 else if !self.patch.notes.is_empty() { for note in &self.patch.notes { append(&mut self.rows, note, pane, Role::Muted); } }
+diff --git a/workspace/native-panel/src/diff_tests.rs b/workspace/native-panel/src/diff_tests.rs
+index 0551524..6bac28f 100644
+--- a/workspace/native-panel/src/diff_tests.rs
++++ b/workspace/native-panel/src/diff_tests.rs
+@@ -286,3 +286,13 @@ fn rail_wheel_moves_three_files_without_changing_selection() {
+     f.mouse(4, 4, MouseEventKind::ScrollUp);
+     assert!(f.lines()[3].starts_with("› M file-00"));
+ }
++
++#[test]
++fn openspec_preview_renders_markdown_instead_of_parsing_a_patch() {
++    let mut f = Fixture::new(48, 12, "");
++    f.view.receive(json!({"title":"login/design.md", "markdown":true, "text":"# Design\n\nKeep **both** states"}));
++    f.redraw();
++    let screen = f.screen();
++    assert!(screen.contains("Design") && screen.contains("Keep both states"), "{screen}");
++    assert!(!screen.contains("No changes"));
++}
+diff --git a/workspace/native-panel/src/panel.rs b/workspace/native-panel/src/panel.rs
+index 307ede3..70c2c75 100644
+--- a/workspace/native-panel/src/panel.rs
++++ b/workspace/native-panel/src/panel.rs
+@@ -74,6 +74,27 @@ fn project_prs(project: &Value) -> Vec<&Value> {
+         Vec::new()
+     }
+ }
++// Keep words together, splitting only tokens wider than the available columns.
++fn task_lines(text: &str, width: usize) -> Vec<String> {
++    let mut lines = Vec::new();
++    let mut line = String::new();
++    for word in text.split_whitespace() {
++        if !line.is_empty() && line.width() + 1 + word.width() > width {
++            lines.push(std::mem::take(&mut line));
++        }
++        if word.width() > width {
++            let mut chunks = wrap(word, width);
++            line = chunks.pop().unwrap_or_default();
++            lines.extend(chunks);
++        } else {
++            if !line.is_empty() { line.push(' '); }
++            line.push_str(word);
++        }
++    }
++    lines.push(line);
++    lines
++}
++
+ fn draw_spans(
+     buffer: &mut ratatui::buffer::Buffer,
+     mut x: u16,
+@@ -308,6 +329,7 @@ enum Role {
+     Merged,
+     Heading,
+     Project,
++    Tab,
+ }
+ impl Role {
+     fn style(self) -> Style {
+@@ -321,6 +343,7 @@ impl Role {
+             Self::Warn => base.fg(Color::Indexed(3)),
+             Self::Merged => base.fg(Color::Indexed(5)),
+             Self::Heading => base.add_modifier(Modifier::BOLD),
++            Self::Tab => base.fg(Color::Indexed(6)).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+             Self::Project => base.fg(Color::Indexed(6)).add_modifier(Modifier::BOLD),
+             Self::Selected => base.add_modifier(Modifier::REVERSED),
+         }
+@@ -357,6 +380,9 @@ struct Item {
+     detail_role: Role,
+     detail_spans: Vec<(String, Role)>,
+     selected: bool,
++    /// Rightmost columns of the detail that trigger a separate action.
++    button: Option<(Action, usize)>,
++    expanded: Option<bool>,
+ }
+ impl Item {
+     fn click_action(&self) -> Option<&Action> {
+@@ -368,7 +394,8 @@ struct Rows(Vec<Item>);
+ impl Rows {
+     fn add(&mut self, text: impl Into<String>, role: Role, identity: impl Into<String>, action: Option<Action>, detail: Option<String>) -> &mut Item {
+         self.0.push(Item { text: text.into(), role, spans: Vec::new(), identity: identity.into(), action,
+-            click_action: None, group: None, detail, detail_role: Role::Muted, detail_spans: Vec::new(), selected: false });
++            click_action: None, group: None, detail, detail_role: Role::Muted, detail_spans: Vec::new(), selected: false,
++            button: None, expanded: None });
+         self.0.last_mut().unwrap()
+     }
+     fn plain(&mut self, text: impl Into<String>, role: Role, identity: impl Into<String>) -> &mut Item {
+@@ -440,8 +467,14 @@ pub struct Panel {
+     curation_pending: bool,
+     curation_before: Option<Value>,
+     pending_copy: Option<String>,
++    openspec_open: HashSet<String>,
++    archive_armed: Option<String>,
++    tab: &'static str,
++    remote_tab: Option<String>,
+ }
+ 
++const TABS: [(&str, &str); 2] = [("git", "Git"), ("openspec", "OpenSpec")];
++
+ impl Panel {
+     pub fn new() -> Self {
+         Self { settings: false,
+@@ -449,7 +482,8 @@ impl Panel {
+             width: 79, height: 24, available: 23, offset: 0, notice: String::new(), notice_error: false,
+             remote_notice: None, remote_error: None, input: Input::default(), input_kind: None,
+             pending_script: None, collapsed: HashSet::from(["history".to_owned()]), applied_default_expanded: None, open_menu: false, available_editors: Vec::new(), native_ui_supported: true, native_ui_reason: String::new(), keyboard: false, focus: None,
+-            press: None, curation_pending: false, curation_before: None, pending_copy: None }
++            press: None, curation_pending: false, curation_before: None, pending_copy: None,
++            openspec_open: HashSet::new(), archive_armed: None, tab: "git", remote_tab: None }
+     }
+ 
+     pub fn take_copy(&mut self) -> Option<String> {
+@@ -469,6 +503,9 @@ impl Panel {
+         let cwd = field(project, "cwd", &field(main, "cwd", "", 4096), 4096);
+         let action = self.focus.as_ref()?;
+         match action.kind {
++            "git-preview" => records(&project["changes"]["rows"])
++                .find(|f| f["id"].as_str() == action.id.as_deref())
++                .map(|file| field(file, "path", "", 4096)),
+             "open-pr" => {
+                 let prs = project_prs(project);
+                 let pr = match action.id.as_deref() {
+@@ -538,6 +575,17 @@ impl Panel {
+     }
+ 
+     pub fn receive(&mut self, snapshot: Value) {
++        let before = &self.snapshot["project"];
++        let next = &snapshot["project"];
++        if before["root"] != next["root"] || before["openspec"]["root"] != next["openspec"]["root"] {
++            self.archive_armed = None;
++            self.openspec_open.clear();
++            self.press = None;
++            self.notice.clear();
++            self.offset = 0;
++            self.focus = None;
++            if self.input_kind == Some(InputKind::Commit) { self.cancel_input(); }
++        }
+         let notice = field(&snapshot, "notice", "", 1000);
+         let error = snapshot.get("noticeError") == Some(&Value::Bool(true));
+         let curation = property(&snapshot, "scriptCuration");
+@@ -560,7 +608,7 @@ impl Panel {
+             if self.applied_default_expanded.as_ref() != Some(&next) {
+                 let expanded_set: HashSet<&str> = next.iter().map(String::as_str).collect();
+                 for (pref_key, group_key) in [
+-                    ("pr", "prs"), ("history", "history"), ("agents", "agents"),
++                    ("pr", "prs"), ("history", "history"), ("openspec", "openspec"), ("agents", "agents"),
+                     ("scripts", "scripts"), ("servers", "servers"), ("views", "views"),
+                 ] {
+                     if expanded_set.contains(pref_key) {
+@@ -572,6 +620,12 @@ impl Panel {
+                 self.applied_default_expanded = Some(next);
+             }
+         }
++        if let Some(tab) = snapshot.get("tab").and_then(Value::as_str) {
++            if self.remote_tab.as_deref() != Some(tab) {
++                if let Some((id, _)) = TABS.iter().find(|(id, _)| *id == tab) { self.set_tab(id); }
++                self.remote_tab = Some(tab.to_owned());
++            }
++        }
+         self.snapshot = snapshot;
+         self.dirty = true;
+         // Keep a held click only while its identity remains at the same screen row.
+@@ -660,7 +714,8 @@ impl Panel {
+         ].into_iter().map(|(id, label)| (id.to_owned(), label.to_owned())).collect();
+         let entry_choices: Vec<(String, String)> = [
+             ("editor", "Open in editor"), ("terminal", "Terminal"), ("changes", "Changes"),
+-            ("commit", "Commit staged"), ("history", "History"), ("pr", "Pull request"), ("subagents", "Subagents"),
++            ("commit", "Commit staged"), ("history", "History"), ("pr", "Pull request"), ("openspec", "OpenSpec"),
++            ("subagents", "Subagents"),
+             ("scripts", "Scripts"), ("servers", "Servers"), ("tasks", "Running tasks"),
+         ].into_iter().map(|(id, label)| (id.to_owned(), label.to_owned())).collect();
+         for (section, heading, action, choices) in [
+@@ -722,10 +777,11 @@ impl Panel {
+             Some(Action::id("set-ui-mode", "tui")), None);
+         rows.plain("", Role::Text, "gap:defaultExpanded");
+         let expanded_val = &self.snapshot["defaultExpanded"];
+-        let default_expanded_fallback = ["pr", "agents", "scripts", "servers", "views"];
++        let default_expanded_fallback = ["pr", "openspec", "agents", "scripts", "servers", "views"];
+         let exp_choices = [
+             ("pr", "Pull requests"),
+             ("history", "History"),
++            ("openspec", "OpenSpec"),
+             ("agents", "Subagents"),
+             ("scripts", "Scripts"),
+             ("servers", "Servers"),
+@@ -797,13 +853,32 @@ impl Panel {
+         let cwd = field(project, "cwd", &field(main, "cwd", "", 4096), 4096);
+         let cwd = cwd.trim_end_matches('/');
+         let cwd_name = cwd.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("/");
+-        rows.plain(format!("▌ {cwd_name}"), Role::Project, "project");
++        let tabs = self.tab_spans();
++        let item = rows.plain(concat_spans(&tabs), Role::Text, "tabs");
++        item.spans = tabs;
+         let git = project["git"] == true;
+-        if git {
+-            let branch = field(project, "branch", &field(project, "head", "No commits", 256), 256);
+-            let branch_spans = vec![("  ⎇ ".to_owned(), Role::Muted), (branch, Role::Text)];
+-            let item = rows.add(concat_spans(&branch_spans), Role::Text, "branch", None, None);
+-            item.spans = branch_spans;
++        let root = field(project, "root", cwd, 4096);
++        let name = root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(cwd_name);
++        rows.plain(format!("  {name}"), Role::Heading, "project");
++        let branch = if git { field(project, "branch", &field(project, "head", "No commits", 256), 256) }
++            else { field(project, "host", "Local workspace", 256) };
++        let item = rows.plain(format!("  ⎇ {branch}"), Role::Accent, "branch");
++        item.spans = vec![(if git { "  ⎇ " } else { "  · " }.to_owned(), Role::Muted), (branch, Role::Accent)];
++        rows.plain(format!("  {}", "─".repeat(self.width.saturating_sub(2))), Role::Muted, "header:end");
++        if self.tab == "openspec" {
++            if !show("openspec") {
++                rows.plain("  Enable OpenSpec in Settings", Role::Muted, "openspec:disabled");
++            } else if let Some(spec) = project.get("openspec").filter(|v| v.is_object()) {
++                self.add_openspec_rows(&mut rows, spec);
++            } else if project.get("cwd").is_some() {
++                self.spec_empty(&mut rows, false);
++            } else {
++                rows.plain("  Loading…", Role::Muted, "openspec:loading");
++            }
++            return rows.0;
++        }
++        if !git && project.get("cwd").is_some() && show("changes") {
++            rows.plain("  No Git repository here", Role::Muted, "git:none");
+         }
+         let editor = property(project, "editor");
+         let editors: Vec<&Value> = records(property(project, "editors"))
+@@ -862,7 +937,9 @@ impl Panel {
+         let show_history = show("history") && !commits.is_empty();
+         let has_local_git = git && (show("changes") || show("commit") || show_history);
+         if has_pr || has_local_git {
+-            rows.plain(format!("  {}", "─".repeat(self.width.saturating_sub(2))), Role::Muted, "gap:git");
++            if rows.0.last().is_some_and(|r| r.identity != "header:end") {
++                rows.plain("", Role::Muted, "gap:git");
++            }
+             if has_pr {
+                 if prs.len() == 1 {
+                     rows.plain("  Pull request", Role::Heading, "pr:heading");
+@@ -951,6 +1028,7 @@ impl Panel {
+                     );
+                     item.detail_role = if staged_count > 0 { Role::Good } else { Role::Muted };
+                 }
++                if show("changes") { self.add_file_rows(&mut rows, changes); }
+                 if show_history && rows.group("history", "History", Some(commits.len()), &self.collapsed) {
+                     for commit in &commits {
+                         let id = commit["id"].as_str().unwrap();
+@@ -1131,6 +1209,258 @@ impl Panel {
+         rows.0
+     }
+ 
++    fn add_file_rows(&self, rows: &mut Rows, changes: &Value) {
++        let files: Vec<_> = records(&changes["rows"]).collect();
++        if files.is_empty() && changes["files"] == 0 && changes["incomplete"] != true {
++            rows.plain("  ✓ Working tree clean", Role::Good, "git:clean");
++        }
++        for (group, label, color, codes) in [
++            ("conflicts", "Conflicts", Role::Error, "U"),
++            ("modified", "Modified", Role::Warn, "MT"),
++            ("added", "Added", Role::Good, "?AC"),
++            ("renamed", "Renamed", Role::Merged, "R"),
++            ("deleted", "Deleted", Role::Error, "D"),
++        ] {
++            let matches: Vec<_> = files.iter().filter(|f| f["code"].as_str().is_some_and(|s| codes.contains(s))).collect();
++            if matches.is_empty() { continue; }
++            let open = rows.group(group, label, Some(matches.len()), &self.collapsed);
++            let header = rows.0.last_mut().unwrap();
++            header.role = color;
++            header.detail_role = color;
++            if !open { continue; }
++            for file in matches {
++                let Some(id) = file["id"].as_str() else { continue };
++                let path = field(file, "path", "", 4096);
++                let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
++                let staged = file["staged"] == true;
++                let code = file["code"].as_str().unwrap_or("");
++                let tag = if code == "U" { "resolve" } else if staged { "staged  −" }
++                    else if code == "?" { "new  +" } else { "+" };
++                let tag = if self.width < 26 && code != "U" { if staged { "−" } else { "+" } } else { tag };
++                let mut spans = vec![(format!("{code}  "), color), (name.to_owned(), Role::Text)];
++                let space = self.width.saturating_sub(8 + name.width() + tag.width());
++                let parent = dir.rsplit('/').next().unwrap_or("");
++                let context = if dir.width() <= space { dir } else { parent };
++                if !context.is_empty() && context.width() <= space {
++                    spans.push((format!("  {context}"), Role::Muted));
++                }
++                let item = rows.add(concat_spans(&spans), Role::Text, format!("file:{id}"),
++                    Some(Action::id("git-preview", id)), Some(tag.to_owned()));
++                item.spans = spans;
++                item.detail_role = if staged { Role::Accent } else { color };
++                if code != "U" {
++                    let kind = if staged { "git-unstage" } else { "git-stage" };
++                    item.button = Some((Action::id(kind, id), 2));
++                }
++            }
++        }
++        if let Some(n) = changes["omitted"].as_u64().filter(|n| *n > 0) {
++            rows.plain(format!("  {n} more · open Lazygit"), Role::Muted, "git:more");
++        }
++    }
++
++    fn add_task(&self, rows: &mut Rows, task: &Value) {
++        let Some(id) = task["id"].as_str() else { return };
++        let finished = task["done"] == true;
++        let key = format!("more:{id}");
++        let open = self.openspec_open.contains(&key);
++        let label = field(task, "text", "", 500);
++        let lines = task_lines(&label, self.width.saturating_sub(6).max(1));
++        let role = if finished { Role::Muted } else { Role::Text };
++        let spans = vec![
++            ((if finished { "  ✓ " } else { "  ○ " }).to_owned(), if finished { Role::Good } else { Role::Warn }),
++            (lines[0].clone(), role),
++        ];
++        let action = Action::id("openspec-toggle-task", id);
++        let item = rows.add(concat_spans(&spans), Role::Text, format!("openspec-task:{id}"), Some(action.clone()), None);
++        item.spans = spans;
++        let limit = if open { lines.len() } else { 3 };
++        for (n, line) in lines.iter().take(limit).enumerate().skip(1) {
++            rows.plain(format!("      {line}"), role, format!("task-line:{id}:{n}")).click_action = Some(action.clone());
++        }
++        if lines.len() > 3 {
++            let label = if open { "    Show less" } else { "    Show more" };
++            rows.add(label, Role::Accent, key.clone(), Some(Action::id("openspec-more", &key)), None);
++        }
++    }
++
++    fn spec_empty(&self, rows: &mut Rows, initialized: bool) {
++        let title = if initialized { "  No active changes" } else { "  No OpenSpec workspace" };
++        rows.plain(title, Role::Heading, "openspec:empty");
++        let hint = if initialized { "Create a change to track its proposal, specs and tasks here." }
++            else { "Initialize OpenSpec in this project to track proposals, specs and tasks." };
++        for (i, line) in task_lines(hint, self.width.saturating_sub(2).max(1)).iter().enumerate() {
++            rows.plain(format!("  {line}"), Role::Muted, format!("openspec:hint:{i}"));
++        }
++        rows.plain("", Role::Text, "gap:quickstart");
++        rows.plain("  Copy command", Role::Accent, "quickstart");
++        let command = if initialized { "openspec new change my-change" } else { "openspec init" };
++        rows.add(command, Role::Text, "copy:setup", Some(Action::id("copy-command", command)), None);
++        rows.add("openspec --help", Role::Text, "copy:help", Some(Action::id("copy-command", "openspec --help")), None);
++    }
++
++    fn add_openspec_rows(&self, rows: &mut Rows, spec: &Value) {
++        let changes: Vec<&Value> = records(property(spec, "changes")).filter(|c| c["name"].is_string()).collect();
++        let count = |key: &str| changes.iter().filter_map(|c| c[key].as_u64()).sum::<u64>();
++        let (done, total) = (count("done"), count("total"));
++        let title = "  Active changes";
++        rows.add(title, Role::Heading, "openspec:summary", None, Some(changes.len().to_string())).detail_role = Role::Accent;
++        if total > 0 {
++            let label = format!("{done}/{total} tasks");
++            let width = self.width.saturating_sub(label.len() + 4).min(32);
++            let fill = (width as u64 * done / total).min(width as u64) as usize;
++            let spans = vec![(format!("  {}", "━".repeat(fill)), Role::Good),
++                ("─".repeat(width - fill), Role::Muted), (format!("  {label}"), Role::Text)];
++            let item = rows.plain(concat_spans(&spans), Role::Text, "openspec:progress");
++            item.spans = spans;
++        }
++        rows.plain("", Role::Text, "openspec:gap");
++        if changes.is_empty() {
++            self.spec_empty(rows, true);
++            return;
++        }
++        for change in changes {
++            let name = change["name"].as_str().unwrap();
++            let done = change["done"].as_u64().unwrap_or(0);
++            let total = change["total"].as_u64().unwrap_or(0);
++            let open = self.openspec_open.contains(name);
++            let armed = self.archive_armed.as_deref() == Some(name);
++            let complete = total > 0 && done == total;
++            let button = if self.width < 28 { if armed { "Yes" } else { "Arc" } }
++                else if armed { "Confirm" } else { "Archive" };
++            let mut detail_spans = Vec::new();
++            if self.width >= 46 && total > 0 {
++                let filled = usize::try_from(done * 5 / total).unwrap_or(5).min(5);
++                detail_spans.push((format!("{}{} ", "▰".repeat(filled), "▱".repeat(5 - filled)), if complete { Role::Good } else { Role::Muted }));
++            }
++            let (progress, progress_role) = if change["error"].is_string() { ("error".to_owned(), Role::Error) }
++                else if total == 0 { ("draft".to_owned(), Role::Muted) }
++                else { (format!("{done}/{total}"), if complete { Role::Good } else { Role::Warn }) };
++            detail_spans.push((progress.clone(), progress_role));
++            detail_spans.push(("  ".to_owned(), Role::Muted));
++            detail_spans.push((button.to_owned(), if armed { Role::Error } else { Role::Accent }));
++            let detail = concat_spans(&detail_spans);
++            let expand = Action::id("openspec-expand", name);
++            let item = rows.add(name, Role::Heading, format!("openspec-change:{name}"), Some(expand.clone()), None);
++            item.expanded = Some(open);
++            // Preserve the change name and the confirmation target in narrow panes.
++            let target = if name.width() + detail.width() + 3 > self.width || detail.width() * 2 + 2 > self.width {
++                let status = if complete { "Complete" } else if total > 0 { "In progress" } else { "Draft" };
++                let label = if self.width >= 32 && total > 0 { format!("  {status}  {progress}") } else { format!("  {progress}") };
++                let meta = rows.add(label, progress_role, format!("progress:{name}"), None, Some(button.to_owned()));
++                meta.click_action = Some(expand);
++                meta.detail_role = if armed { Role::Error } else { Role::Accent };
++                meta
++            } else {
++                item.detail = Some(detail);
++                item.detail_spans = detail_spans;
++                item
++            };
++            target.button = Some((Action::id("openspec-archive", name), UnicodeWidthStr::width(button)));
++            if !open { continue; }
++            if let Some(error) = change["error"].as_str() {
++                rows.plain(format!("    {}", clean(error, true)), Role::Error, format!("openspec-error:{name}"));
++            }
++            if let Some(docs) = change["documents"].as_array().filter(|docs| !docs.is_empty()) {
++                rows.plain("    Documents", Role::Accent, format!("documents:{name}"));
++                for doc in docs.iter().filter_map(Value::as_str) {
++                    let id = format!("{name}/{doc}");
++                    let label = doc.strip_prefix("specs/").and_then(|s| s.strip_suffix("/spec.md"))
++                        .map_or_else(|| doc.to_owned(), |s| format!("Spec · {s}"));
++                    rows.add(format!("  ↗ {}", clean(&label, true)), Role::Text, format!("doc:{id}"),
++                        Some(Action::id("openspec-document", &id)), None);
++                }
++            }
++            let tasks: Vec<_> = records(&change["tasks"]).filter(|t| t["id"].is_string()).collect();
++            if tasks.is_empty() {
++                rows.plain("    No tasks", Role::Muted, format!("openspec-empty:{name}"));
++            } else if tasks.len() <= 4 {
++                rows.plain("    Tasks", Role::Accent, format!("tasks:{name}"));
++                for task in &tasks { self.add_task(rows, task); }
++            } else {
++                let (finished, pending): (Vec<_>, Vec<_>) = tasks.iter().partition(|t| t["done"] == true);
++                if !pending.is_empty() {
++                    rows.plain(format!("    To do  {}", pending.len()), Role::Warn, format!("pending:{name}"));
++                    for task in pending { self.add_task(rows, task); }
++                }
++                if !finished.is_empty() {
++                    let key = format!("done:{name}");
++                    let open = self.openspec_open.contains(&key);
++                    let item = rows.add(format!("Completed  {}", finished.len()), Role::Good, key.clone(),
++                        Some(Action::id("openspec-more", &key)), None);
++                    item.expanded = Some(open);
++                    if open {
++                        for task in finished { self.add_task(rows, task); }
++                    }
++                }
++            }
++            if total > tasks.len() as u64 {
++                rows.plain("    More in tasks.md", Role::Muted, format!("more:{name}"));
++            }
++            rows.plain("    Copy command", Role::Accent, format!("commands:{name}"));
++            for (key, command) in [("a", "apply"), ("v", "verify"), ("x", "archive")] {
++                let text = format!("/opsx:{command} {name}");
++                rows.add(format!("  /opsx:{command}"), Role::Muted, format!("copy:{text}"),
++                    Some(Action::id("copy-command", &text)), Some(key.to_owned()));
++            }
++            rows.plain("", Role::Text, format!("gap:{name}"));
++        }
++    }
++
++    fn tab_spans(&self) -> Vec<(String, Role)> {
++        let mut spans = vec![(" ".to_owned(), Role::Muted)];
++        let width = (self.width.saturating_sub(2) / 2).max(5);
++        for (index, (id, label)) in TABS.iter().enumerate() {
++            if index > 0 { spans.push((" ".to_owned(), Role::Muted)); }
++            spans.push((format!("{label:^width$}"), if *id == self.tab { Role::Tab } else { Role::Muted }));
++        }
++        spans
++    }
++
++    /// The tab under column `local_x` of the tab bar row.
++    fn tab_hit(&self, item: &Item, local_x: usize) -> Option<&'static str> {
++        if item.identity != "tabs" { return None; }
++        let mut start = 0;
++        let mut found = None;
++        for (index, (text, _)) in item.spans.iter().enumerate() {
++            let width = UnicodeWidthStr::width(text.as_str());
++            if local_x >= start && local_x < start + width && index % 2 == 1 {
++                found = TABS.get(index / 2).map(|(id, _)| *id);
++            }
++            start += width;
++        }
++        found
++    }
++
++    fn set_tab(&mut self, tab: &'static str) -> bool {
++        if self.tab == tab { return false; }
++        self.tab = tab;
++        self.archive_armed = None;
++        self.notice.clear();
++        self.offset = 0;
++        self.focus = None;
++        self.dirty = true;
++        true
++    }
++
++    fn select_tab(&mut self, tab: &'static str) -> Option<Value> {
++        if !self.set_tab(tab) { return None; }
++        self.layout();
++        self.move_focus(0);
++        Some(serde_json::json!({ "type": "select-tab", "tab": tab }))
++    }
++
++    /// The button sits at the right edge of a row whose detail fits; see draw().
++    fn button_hit<'a>(&self, item: &'a Item, local_x: usize) -> Option<&'a Action> {
++        let (action, width) = item.button.as_ref()?;
++        let detail = item.detail.as_deref()?;
++        let marker = if item.action.is_some() && self.width > 2 { 2 } else { 0 };
++        let room = self.width.saturating_sub(marker);
++        let budget = (room / 2).min(room.saturating_sub(9));
++        let suffix = UnicodeWidthStr::width(detail);
++        (suffix > 0 && suffix <= budget && local_x >= self.width.saturating_sub(*width) && local_x < self.width).then_some(action)
++    }
++
+     fn has_open_picker(&self) -> bool {
+         let project = property(&self.snapshot, "project");
+         let editor = property(project, "editor");
+@@ -1154,16 +1484,27 @@ impl Panel {
+         Some((label, self.width.saturating_sub(label_width), self.width))
+     }
+ 
++    // Keep the context visible. Drawing, mouse hits and keyboard scrolling
++    // must agree on the mapping between screen and data rows.
++    fn pinned(&self) -> usize {
++        if self.available >= 7 && self.rows.get(3).is_some_and(|r| r.identity == "header:end") { 4 } else { 0 }
++    }
++
++    fn row_index(&self, y: usize) -> usize {
++        if y < self.pinned() { y } else { self.offset + y }
++    }
++
+     fn layout(&mut self) {
+         let input_rows = usize::from(self.input_kind.is_some() && self.height > 0);
+         let footer_rows = usize::from(self.height > input_rows);
+         let available = self.height.saturating_sub(input_rows + footer_rows);
+         if self.available != available { self.available = available; self.dirty = true; }
+         if self.dirty {
+-            let anchor = self.rows.get(self.offset).map(|r| r.identity.clone());
++            let pinned = self.pinned();
++            let anchor = self.rows.get(self.offset + pinned).filter(|_| self.offset > 0).map(|r| r.identity.clone());
+             let old_focus = self.rows.iter().position(|r| r.action.is_some() && r.action == self.focus).unwrap_or(0);
+             let rows = self.project_rows();
+-            if let Some(index) = anchor.and_then(|id| rows.iter().position(|r| r.identity == id)) { self.offset = index; }
++            if let Some(index) = anchor.and_then(|id| rows.iter().position(|r| r.identity == id)) { self.offset = index.saturating_sub(pinned); }
+             if !rows.iter().any(|r| r.action.is_some() && r.action == self.focus) {
+                 self.focus = rows.iter().enumerate().filter(|(_, r)| r.action.is_some())
+                     .min_by_key(|(i, _)| i.abs_diff(old_focus)).and_then(|(_, r)| r.action.clone());
+@@ -1183,10 +1524,14 @@ impl Panel {
+                     && local_x.is_some_and(|x| x < self.width)
+                     && !self.notice.is_empty()
+                     && !self.notice.starts_with("Copied "));
+-            let hit = local_y.filter(|y| *y < self.available).and_then(|y| self.rows.get(self.offset + y));
++            let hit = local_y.filter(|y| *y < self.available).and_then(|y| self.rows.get(self.row_index(y)));
+             let chevron_hit = press.identity == "editor:chevron"
+                 && hit.is_some_and(|r| local_x.is_some_and(|x| self.editor_chevron_hit(r, x)));
+-            if !footer_hit && !chevron_hit && !hit.is_some_and(|r| r.identity == press.identity && r.click_action() == Some(&press.action)) {
++            let button_hit = hit.is_some_and(|r| press.identity == format!("{}:button", r.identity)
++                && local_x.and_then(|x| self.button_hit(r, x)) == Some(&press.action));
++            let tab_hit = hit.zip(local_x).and_then(|(r, x)| self.tab_hit(r, x))
++                .is_some_and(|tab| press.identity == format!("tabs:{tab}"));
++            if !footer_hit && !chevron_hit && !button_hit && !tab_hit && !hit.is_some_and(|r| r.identity == press.identity && r.click_action() == Some(&press.action)) {
+                 self.press = None;
+             }
+         }
+@@ -1206,18 +1551,22 @@ impl Panel {
+         self.layout();
+         if self.width == 0 || self.height == 0 { return; }
+         let buffer = frame.buffer_mut();
+-        for (y, item) in self.rows.iter().skip(self.offset).take(self.available).enumerate() {
++        for y in 0..self.available {
++            let Some(item) = self.rows.get(self.row_index(y)) else { break };
+             let y = area.y + y as u16;
+             let mut x = area.x;
+             let focused = self.keyboard && item.action.is_some() && item.action == self.focus && self.input_kind.is_none();
+             let held = self.press.as_ref().is_some_and(|p| p.y == y
+                 && ((p.identity == item.identity && item.click_action() == Some(&p.action))
+-                    || (p.identity == "editor:chevron" && item.identity == "editor")));
++                    || (p.identity == "editor:chevron" && item.identity == "editor")
++                    || (item.button.is_some() && p.identity == format!("{}:button", item.identity))));
+             let selected = focused || held;
+             let role = if selected { Role::Selected } else { item.role };
+             let mut room = self.width;
+             if item.action.is_some() {
+-                let marker = if self.width <= 2 { "" } else if let Some(group) = item.group {
++                let marker = if self.width <= 2 { "" } else if let Some(open) = item.expanded {
++                    if open { "▾ " } else { "▸ " }
++                } else if let Some(group) = item.group {
+                     if self.collapsed.contains(group) { "▸ " } else { "▾ " }
+                 } else if focused { "› " } else if item.selected { "● " } else { "  " };
+                 buffer.set_stringn(x, y, marker, room, role.style());
+@@ -1310,6 +1659,15 @@ impl Panel {
+     fn footer(&self) -> String {
+         if !self.notice.is_empty() { return self.notice.clone(); }
+         if self.input_kind.is_some() { return String::new(); }
++        if let Some(action) = self.focus.as_ref().filter(|a| a.kind == "git-preview") {
++            let file = records(&self.snapshot["project"]["changes"]["rows"])
++                .find(|f| f["id"].as_str() == action.id.as_deref());
++            if let Some(file) = file { return field(file, "path", "", 4096); }
++        }
++        if self.tab == "openspec" && !self.settings {
++            if self.focus.as_ref().is_some_and(|a| a.kind == "copy-command") { return "↵ Copy  q Hide".to_owned(); }
++            return "↵ Open  A Archive".to_owned();
++        }
+         if self.settings { return "↑↓ Move · Tab Section · ↵ Toggle · Esc Close".into(); }
+         if self.focus.as_ref().is_some_and(|a| a.kind == "open-editor-choice") {
+             let room = self.footer_settings_slot().map_or(self.width, |(_, start, _)| start.saturating_sub(1));
+@@ -1370,12 +1728,46 @@ impl Panel {
+         } else { String::new() }
+     }
+ 
++    fn spec_request(&self, action: Action) -> Value {
++        let mut request = action.json();
++        request["root"] = self.snapshot["project"]["openspec"]["root"].clone();
++        request
++    }
++
+     fn activate(&mut self, action: Action) -> Option<Value> {
+-        if !self.rows.iter().any(|r| r.click_action() == Some(&action)) { return None; }
++        if !self.rows.iter().any(|r| r.click_action() == Some(&action) || r.button.as_ref().map(|b| &b.0) == Some(&action)) { return None; }
+         self.notice.clear();
+         self.notice_error = false;
+         self.press = None;
++        if action.kind != "openspec-archive" && self.archive_armed.take().is_some() { self.dirty = true; }
+         match action.kind {
++            "copy-command" => {
++                self.copy_text(action.id?, false);
++                None
++            }
++            "openspec-toggle-task" | "openspec-document" => Some(self.spec_request(action)),
++            "openspec-expand" | "openspec-more" => {
++                if let Some(id) = &action.id {
++                    if !self.openspec_open.remove(id) { self.openspec_open.insert(id.clone()); }
++                }
++                self.focus = Some(action);
++                self.dirty = true;
++                self.layout();
++                if self.keyboard { self.move_focus(0); }
++                None
++            }
++            "openspec-archive" => {
++                let id = action.id.clone()?;
++                self.dirty = true;
++                if self.archive_armed.as_deref() == Some(id.as_str()) {
++                    self.archive_armed = None;
++                    self.notice = format!("Archiving {id}…");
++                    return Some(self.spec_request(action));
++                }
++                self.notice = format!("Click Confirm to archive {id}");
++                self.archive_armed = Some(id);
++                None
++            }
+             "toggle" => {
+                 if let Some(id) = &action.id {
+                     if !self.collapsed.remove(id) { self.collapsed.insert(id.clone()); }
+@@ -1468,7 +1860,8 @@ impl Panel {
+         }
+         let value = self.input.value().trim();
+         if value.is_empty() { self.report("Enter a commit message", true); return None; }
+-        let action = json!({ "type": "commit", "message": value });
++        let mut action = json!({ "type": "commit", "message": value });
++        if let Some(root) = self.snapshot["project"]["root"].as_str() { action["root"] = json!(root); }
+         self.input_kind = None;
+         self.input.clear();
+         self.notice.clear();
+@@ -1484,7 +1877,7 @@ impl Panel {
+         let target = current.saturating_add_signed(amount).min(count - 1);
+         if let Some((index, row)) = self.rows.iter().enumerate().filter(|(_, r)| r.action.is_some()).nth(target) {
+             self.focus.clone_from(&row.action);
+-            if index < self.offset { self.offset = index; }
++            if index < self.offset + self.pinned() { self.offset = index.saturating_sub(self.pinned()); }
+             else if index >= self.offset + self.available.max(1) { self.offset = index - self.available.max(1) + 1; }
+         }
+     }
+@@ -1536,6 +1929,11 @@ impl Panel {
+             return None;
+         }
+         if ctrl || foreign { return None; }
++        if event.code != KeyCode::Char('A') && self.archive_armed.take().is_some() {
++            self.notice.clear();
++            self.dirty = true;
++            if event.code == KeyCode::Esc { return None; }
++        }
+         self.keyboard = true;
+         match event.code {
+             KeyCode::Char('q') => return self.close_action(),
+@@ -1601,6 +1999,13 @@ impl Panel {
+                 }
+             }
+             KeyCode::Char(',') if !self.settings => return Some(Action::new("open-settings").json()),
++            KeyCode::Char(c @ ('1' | '2')) if !self.settings && !ctrl && !foreign => {
++                return self.select_tab(TABS[usize::from(c == '2')].0);
++            }
++            KeyCode::Char('[' | ']') if !self.settings && !ctrl && !foreign => {
++                let next = TABS.iter().find(|(id, _)| *id != self.tab).map_or("git", |(id, _)| *id);
++                return self.select_tab(next);
++            }
+             KeyCode::Char('o') if !self.settings && self.has_open_picker() => {
+                 self.open_menu = !self.open_menu;
+                 self.dirty = true;
+@@ -1653,6 +2058,25 @@ impl Panel {
+                     return Some(Action::id("set-editor", &id).json());
+                 }
+             }
++            KeyCode::Char(' ') if event.kind != KeyEventKind::Repeat && self.focus.as_ref().is_some_and(|a| a.kind == "git-preview") => {
++                let (action, _) = self.rows.iter().find(|r| r.action == self.focus)?.button.clone()?;
++                return self.activate(action);
++            }
++            KeyCode::Char(c @ ('a' | 'v' | 'x')) if self.tab == "openspec" && !self.settings => {
++                let index = self.rows.iter().position(|r| r.action == self.focus)?;
++                let name = self.rows[..=index].iter().rev().find_map(|r| r.identity.strip_prefix("openspec-change:"))?;
++                let cmd = match c { 'a' => "apply", 'v' => "verify", _ => "archive" };
++                self.archive_armed = None;
++                self.dirty = true;
++                self.copy_text(format!("/opsx:{cmd} {name}"), false);
++            }
++            KeyCode::Char('A') if !self.settings && event.kind != KeyEventKind::Repeat => {
++                let target = self.focus.as_ref().filter(|a| a.kind == "openspec-expand").and_then(|a| a.id.clone());
++                if let Some(id) = target {
++                    self.keyboard = true;
++                    return self.activate(Action::id("openspec-archive", &id));
++                }
++            }
+             KeyCode::Esc if self.settings => return self.close_action(),
+             KeyCode::Esc if !self.settings && self.open_menu => {
+                 self.open_menu = false;
+@@ -1748,13 +2172,21 @@ impl Panel {
+                     && !self.notice.starts_with("Copied ")
+                     && matches!((x, y), (Some(x), Some(y)) if x < self.width && y == self.available);
+                 let item = match (x, y) {
+-                    (Some(x), Some(y)) if x < self.width && y < self.available => self.rows.get(self.offset + y),
++                    (Some(x), Some(y)) if x < self.width && y < self.available => self.rows.get(self.row_index(y)),
+                     _ => None,
+                 };
+                 let chevron_hit = match (x, item) {
+                     (Some(x), Some(item)) => self.editor_chevron_hit(item, x),
+                     _ => false,
+                 };
++                let button = match (x, item) {
++                    (Some(x), Some(item)) => self.button_hit(item, x).cloned().map(|a| (a, format!("{}:button", item.identity))),
++                    _ => None,
++                };
++                let tab = match (x, item) {
++                    (Some(x), Some(item)) => self.tab_hit(item, x),
++                    _ => None,
++                };
+                 match event.kind {
+                     MouseEventKind::Down(MouseButton::Left) => {
+                         self.press = if footer_settings {
+@@ -1766,6 +2198,11 @@ impl Panel {
+                         } else if chevron_hit {
+                             Some(Press { action: Action::new("toggle-open-menu"), identity: "editor:chevron".to_owned(),
+                                 x: event.column, y: event.row })
++                        } else if let Some(tab) = tab {
++                            Some(Press { action: Action::id("select-tab", tab), identity: format!("tabs:{tab}"),
++                                x: event.column, y: event.row })
++                        } else if let Some((action, identity)) = button.clone() {
++                            Some(Press { action, identity, x: event.column, y: event.row })
+                         } else {
+                             item.and_then(|r| r.click_action().cloned().map(|action| Press { action,
+                                 identity: r.identity.clone(), x: event.column, y: event.row }))
+@@ -1794,6 +2231,18 @@ impl Panel {
+                                     self.layout();
+                                     return None;
+                                 }
++                                if let Some(tab) = tab {
++                                    if press.identity == format!("tabs:{tab}") {
++                                        self.notice.clear();
++                                        self.notice_error = false;
++                                        return self.select_tab(tab);
++                                    }
++                                }
++                                if let Some((action, identity)) = button {
++                                    if press.identity == identity && press.action == action {
++                                        return self.activate(action);
++                                    }
++                                }
+                                 if let Some(item) = item {
+                                     if press.identity == item.identity && item.click_action() == Some(&press.action) {
+                                         let action = press.action;
+diff --git a/workspace/native-panel/src/panel_tests.rs b/workspace/native-panel/src/panel_tests.rs
+index 20ce8c2..6e73611 100644
+--- a/workspace/native-panel/src/panel_tests.rs
++++ b/workspace/native-panel/src/panel_tests.rs
+@@ -802,3 +802,198 @@ fn sidebar_error_banner_and_y_key_copy_full_unwrapped_message() {
+     assert_eq!(f.panel.take_copy().as_deref(), Some("Show Sidebar could not be completed"));
+     assert!(f.lines().last().unwrap().contains("Copied error to clipboard"));
+ }
++
++fn openspec_fixture(width: u16) -> Fixture {
++    let mut f = Fixture::new(width, 30);
++    f.snapshot["project"]["entries"] = json!(["changes", "openspec"]);
++    f.snapshot["project"]["openspec"] = json!({"root": "/project", "changes": [
++        {"name": "add-login", "done": 1, "total": 2, "status": "in-progress", "tasks": [
++            {"id": "add-login:2:aaaaaaaaaaaa", "done": true, "text": "1.1 Write the form"},
++            {"id": "add-login:3:bbbbbbbbbbbb", "done": false, "text": "1.2 Wire the API"}]},
++        {"name": "fix-cache", "done": 0, "total": 0, "status": "no-tasks", "tasks": []}]});
++    f.snapshot["tab"] = json!("openspec");
++    f.refresh();
++    f
++}
++
++#[test]
++fn tabs_separate_git_and_openspec() {
++    let mut f = openspec_fixture(40);
++    f.snapshot["tab"] = json!("git");
++    f.refresh();
++    let screen = f.screen();
++    assert!(screen.contains(" Git ") && screen.contains(" OpenSpec "), "{screen}");
++    assert!(screen.contains("Changes") && !screen.contains("add-login"), "{screen}");
++
++    let row = f.row(" OpenSpec ");
++    let col = f.lines()[row as usize].find(" OpenSpec ").unwrap() as u16 + 2;
++    assert_eq!(f.click_at(row, col), Some(json!({"type": "select-tab", "tab": "openspec"})));
++    let screen = f.screen();
++    assert!(screen.contains("add-login") && !screen.contains("Changes"), "{screen}");
++
++    let col = f.lines()[row as usize].find(" Git ").unwrap() as u16 + 1;
++    assert_eq!(f.click_at(row, col), Some(json!({"type": "select-tab", "tab": "git"})));
++    assert!(f.screen().contains("Changes"));
++
++    assert_eq!(f.key(KeyCode::Char('2')), Some(json!({"type": "select-tab", "tab": "openspec"})));
++    assert!(f.screen().contains("add-login"));
++    assert_eq!(f.key(KeyCode::Char('2')), None);
++    assert_eq!(f.key(KeyCode::Char('[')), Some(json!({"type": "select-tab", "tab": "git"})));
++    assert!(!f.screen().contains("add-login"));
++}
++
++#[test]
++fn controller_tab_switch_applies_once() {
++    let mut f = openspec_fixture(40);
++    assert!(f.screen().contains("add-login"));
++    // A local click wins until the controller reports a different tab.
++    let _ = f.key(KeyCode::Char('1'));
++    f.refresh();
++    assert!(!f.screen().contains("add-login"), "{}", f.screen());
++    f.snapshot["tab"] = json!("git");
++    f.refresh();
++    f.snapshot["tab"] = json!("openspec");
++    f.refresh();
++    assert!(f.screen().contains("add-login"));
++}
++
++#[test]
++fn openspec_tab_without_a_directory_says_so() {
++    let mut f = Fixture::new(40, 20);
++    f.snapshot["tab"] = json!("openspec");
++    f.refresh();
++    assert!(f.screen().contains("No OpenSpec workspace"), "{}", f.screen());
++    assert_eq!(f.click("openspec init"), None);
++    assert_eq!(f.panel.take_copy().as_deref(), Some("openspec init"));
++    f.snapshot["project"]["openspec"] = json!({"root":"/project","changes":[]});
++    f.refresh();
++    assert!(f.screen().contains("No active changes") && !f.screen().contains("openspec init"));
++    assert_eq!(f.click("openspec new change"), None);
++    assert_eq!(f.panel.take_copy().as_deref(), Some("openspec new change my-change"));
++}
++
++#[test]
++fn openspec_changes_list_progress_and_expand_on_click() {
++    let mut f = openspec_fixture(40);
++    let screen = f.screen();
++    assert!(screen.contains("OpenSpec"), "{screen}");
++    let line = f.lines()[f.row("add-login") as usize].clone();
++    assert!(line.contains("1/2") && line.contains("Archive"), "{line}");
++    assert!(f.lines()[f.row("fix-cache") as usize].contains("draft"));
++    assert!(!screen.contains("Wire the API"));
++
++    assert_eq!(f.click("add-login"), None);
++    assert!(f.screen().contains("✓ 1.1 Write the form"), "{}", f.screen());
++    assert_eq!(f.click("1.2 Wire the API"),
++        Some(json!({"type": "openspec-toggle-task", "root": "/project", "id": "add-login:3:bbbbbbbbbbbb"})));
++
++    assert_eq!(f.click("add-login"), None);
++    assert!(!f.screen().contains("Wire the API"));
++}
++
++#[test]
++fn openspec_archive_button_needs_a_confirming_click() {
++    let mut f = openspec_fixture(40);
++    let row = f.row("add-login");
++    let col = f.lines()[row as usize].find("Archive").unwrap() as u16;
++    assert_eq!(f.click_at(row, col), None);
++    assert!(f.screen().contains("Click Confirm to archive"), "{}", f.screen());
++    let col = f.lines()[row as usize].find("Confirm").unwrap() as u16;
++    assert_eq!(f.click_at(row, col), Some(json!({"type": "openspec-archive", "root": "/project", "id": "add-login"})));
++
++    // Any other action disarms the button.
++    let col = f.lines()[row as usize].find("Archive").unwrap() as u16;
++    assert_eq!(f.click_at(row, col), None);
++    assert_eq!(f.click("fix-cache"), None);
++    assert!(f.lines()[row as usize].contains("Archive"));
++}
++
++#[test]
++fn openspec_archive_from_keyboard() {
++    let mut f = openspec_fixture(40);
++    assert_eq!(f.click("add-login"), None);
++    let shift_a = Event::Key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT));
++    assert_eq!(f.event(shift_a.clone()), None);
++    assert_eq!(f.event(shift_a), Some(json!({"type": "openspec-archive", "root": "/project", "id": "add-login"})));
++}
++
++#[test]
++fn archive_confirmation_is_local_to_one_project() {
++    let mut f = openspec_fixture(36);
++    f.click("add-login");
++    f.key(KeyCode::Char('A'));
++    f.snapshot["project"]["openspec"]["root"] = json!("/other");
++    f.refresh();
++    assert!(!f.screen().contains("Confirm"));
++    f.click("add-login");
++    assert_eq!(f.key(KeyCode::Char('A')), None);
++    assert_eq!(f.key(KeyCode::Char('A')), Some(json!({"type":"openspec-archive","id":"add-login","root":"/other"})));
++}
++
++#[test]
++fn documents_and_command_copies_are_not_archive_requests() {
++    let mut f = openspec_fixture(36);
++    f.snapshot["project"]["openspec"]["changes"][0]["documents"] = json!(["proposal.md", "specs/auth/spec.md"]);
++    f.refresh();
++    f.click("add-login");
++    assert_eq!(f.key(KeyCode::Char('v')), None);
++    assert_eq!(f.panel.take_copy().as_deref(), Some("/opsx:verify add-login"));
++    assert_eq!(f.click("Spec · auth"), Some(json!({"type":"openspec-document","root":"/project","id":"add-login/specs/auth/spec.md"})));
++    assert_eq!(f.click("/opsx:archive"), None);
++    assert_eq!(f.panel.take_copy().as_deref(), Some("/opsx:archive add-login"));
++}
++
++#[test]
++fn git_file_sections_pin_context_and_route_scrolled_clicks() {
++    let mut f = Fixture::new(35, 13);
++    f.snapshot["project"]["entries"] = json!(["changes", "commit"]);
++    f.snapshot["project"]["branch"] = json!("main");
++    f.snapshot["project"]["changes"]["rows"] = json!([
++        {"id":"1","path":"src/first.rs","code":"M","staged":false},
++        {"id":"2","path":"src/new.rs","code":"?","staged":false},
++        {"id":"3","path":"old.rs","code":"D","staged":true}
++    ]);
++    f.refresh();
++    assert_eq!(f.row(" Git "), 0);
++    assert!(f.row("project") < f.row("main") && f.row("main") < f.row("Modified"));
++    assert_eq!(f.click("first.rs"), Some(json!({"type":"git-preview","id":"1"})));
++    assert_eq!(f.click_at(f.row("new.rs"), 33), Some(json!({"type":"git-stage","id":"2"})));
++    f.key(KeyCode::End);
++    assert_eq!(f.row(" Git "), 0);
++    assert_eq!(f.key(KeyCode::Char(' ')), Some(json!({"type":"git-unstage","id":"3"})));
++    assert_eq!(f.click("old.rs"), Some(json!({"type":"git-preview","id":"3"})));
++    assert_eq!(f.click_at(0, 22), Some(json!({"type":"select-tab","tab":"openspec"})));
++}
++
++#[test]
++fn narrow_change_keeps_name_progress_and_archive_separate() {
++    let mut f = openspec_fixture(35);
++    f.snapshot["project"]["openspec"]["changes"][0]["name"] = json!("modernize-workspace-sidebar");
++    f.refresh();
++    assert!(f.row("modernize-workspace-sidebar") < f.row("In progress"));
++    let row = f.row("In progress");
++    assert_eq!(f.click_at(row, 32), None);
++    assert!(f.lines()[row as usize].contains("Confirm"));
++    f.key(KeyCode::Esc);
++    assert!(f.lines()[row as usize].contains("Archive"));
++}
++
++#[test]
++fn long_checklist_prioritizes_pending_and_preserves_word_boundaries() {
++    let mut f = openspec_fixture(35);
++    f.snapshot["project"]["openspec"]["changes"][0]["tasks"] = json!([
++        {"id":"1","text":"Already handled","done":true},
++        {"id":"2","text":"Check that the grouped sidebar renders long task descriptions without splitting normal words in the middle of a sentence","done":false},
++        {"id":"3","text":"Test one","done":true},
++        {"id":"4","text":"Test two","done":true},
++        {"id":"5","text":"Test three","done":true}
++    ]);
++    f.refresh();
++    f.click("add-login");
++    assert!(!f.screen().contains("Already handled"));
++    assert!(f.screen().contains("To do  1"));
++    assert_eq!(f.click("Show more"), None);
++    assert!(f.screen().contains("sentence"));
++    assert_eq!(f.click("Completed  4"), None);
++    assert!(f.screen().contains("Already handled"));
++}
+diff --git a/workspace/openspec_changes.py b/workspace/openspec_changes.py
+new file mode 100644
+index 0000000..f19bcb2
+--- /dev/null
++++ b/workspace/openspec_changes.py
+@@ -0,0 +1,222 @@
++"""Active OpenSpec changes for the workspace sidebar.
++
++Mirrors `openspec list --json` (active change directories, newest first) without
++starting Node on every refresh. Writes are limited to flipping one checkbox in a
++change's tasks.md and running `openspec archive`.
++"""
++
++import hashlib
++import os
++from pathlib import Path
++import re
++import shutil
++import subprocess
++import tempfile
++
++FENCE = re.compile(r"^\s*(\x60{3,}|~{3,})")
++# Same rule as OpenSpec's utils/task-progress.js TASK_LINE_PATTERN.
++TASK_LINE = re.compile(r"^(\s*(?:[-*+]|\d{1,9}[.)])\s*)(\[(?:\s*([^\]\s]?)\s*\](?![(\[])|\s+\]))\s*(.*)")
++NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
++TASKS_LIMIT = 2 * 1024 * 1024
++CHANGE_LIMIT = 64
++TASK_LIMIT = 400
++WALK_LIMIT = 2000
++
++
++class OpenSpecError(RuntimeError):
++    pass
++
++
++def find_root(start, stop=None):
++    """Return the nearest directory with openspec/changes, not above stop."""
++    current = Path(start)
++    boundary = Path(stop) if stop else None
++    while True:
++        base = changes_dir(current)
++        if base.is_dir() and not base.is_symlink() and not base.parent.is_symlink():
++            return current
++        if boundary is not None and current == boundary or current.parent == current:
++            return None
++        current = current.parent
++
++
++def _line_id(change, index, line):
++    return change + ":" + str(index) + ":" + hashlib.sha256(line.encode("utf-8", "surrogateescape")).hexdigest()[:12]
++
++
++def parse_tasks(change, source):
++    tasks = []
++    fence = None
++    for index, line in enumerate(source.split("\n")):
++        marker = FENCE.match(line)
++        if fence:
++            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
++                fence = None
++            continue
++        if marker:
++            fence = marker[1]
++            continue
++        match = TASK_LINE.match(line)
++        if match:
++            tasks.append({"id": _line_id(change, index, line), "done": (match.group(3) or "").lower() == "x",
++                          "text": match.group(4).rstrip("\r").strip()[:500]})
++    return tasks
++
++
++def _read_tasks(path):
++    info = os.lstat(path)
++    if not os.path.isfile(path) or os.path.islink(path) or info.st_size > TASKS_LIMIT:
++        raise OpenSpecError("tasks.md must be a regular file under 2 MiB")
++    with open(path, "r", encoding="utf-8", newline="") as stream:
++        return stream.read()
++
++
++def _last_modified(directory):
++    latest, seen = 0.0, 0
++    for parent, dirs, files in os.walk(directory):
++        dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(parent, name))]
++        for name in files:
++            seen += 1
++            if seen > WALK_LIMIT:
++                return latest
++            try:
++                latest = max(latest, os.stat(os.path.join(parent, name)).st_mtime)
++            except OSError:
++                continue
++    return latest
++
++
++def changes_dir(root):
++    return Path(root) / "openspec" / "changes"
++
++
++def _documents(directory):
++    for name in ("proposal.md", "design.md", "tasks.md"):
++        path = directory / name
++        if not path.is_symlink() and path.is_file():
++            yield name
++    specs = directory / "specs"
++    if not specs.is_symlink() and specs.is_dir():
++        for child in sorted(specs.iterdir()):
++            path = child / "spec.md"
++            if not child.is_symlink() and not path.is_symlink() and path.is_file():
++                yield str(path.relative_to(directory))
++
++
++def document(root, doc_id):
++    name, _, relative = doc_id.partition("/")
++    directory = _change(root, name)
++    if relative not in _documents(directory):
++        raise OpenSpecError("Document changed. Refresh and retry.")
++    path = directory / relative
++    if path.stat().st_size > TASKS_LIMIT:
++        raise OpenSpecError("Document exceeds 2 MiB")
++    return {"title": doc_id, "text": path.read_text(encoding="utf-8")}
++
++
++def snapshot(start, stop=None):
++    root = find_root(start, stop)
++    if root is None:
++        return None
++    base = changes_dir(root)
++    items = []
++    with os.scandir(base) as entries:
++        names = [entry.name for entry in entries
++                 if entry.name != "archive" and not entry.name.startswith(".")
++                 and entry.is_dir(follow_symlinks=False) and NAME.match(entry.name)]
++    for name in names:
++        directory = base / name
++        tasks, error = [], None
++        path = directory / "tasks.md"
++        if path.exists():
++            try:
++                tasks = parse_tasks(name, _read_tasks(path))
++            except (OSError, UnicodeDecodeError, OpenSpecError) as failure:
++                error = str(failure)
++        done = sum(1 for task in tasks if task["done"])
++        item = {"name": name, "done": done, "total": len(tasks), "tasks": tasks[:TASK_LIMIT],
++                "status": "no-tasks" if not tasks else "complete" if done == len(tasks) else "in-progress",
++                "modified": _last_modified(directory)}
++        item["documents"] = list(_documents(directory))
++        if error:
++            item["error"] = error[:300]
++        items.append(item)
++    items.sort(key=lambda item: (-item["modified"], item["name"]))
++    return {"root": str(root), "changes": items[:CHANGE_LIMIT]}
++
++
++def watch_paths(start, stop=None):
++    root = find_root(start, stop)
++    if root is None:
++        return set()
++    base = changes_dir(root)
++    paths = {base.parent, base}
++    try:
++        with os.scandir(base) as entries:
++            for entry in entries:
++                if entry.name != "archive" and entry.is_dir(follow_symlinks=False):
++                    paths.add(Path(entry.path))
++                    paths.add(Path(entry.path) / "tasks.md")
++    except OSError:
++        pass
++    return paths
++
++
++def _change(root, name):
++    if not isinstance(name, str) or not NAME.match(name) or name == "archive":
++        raise OpenSpecError("Invalid OpenSpec change")
++    directory = changes_dir(root) / name
++    if not directory.is_dir() or directory.is_symlink():
++        raise OpenSpecError("OpenSpec change no longer exists: " + name)
++    return directory
++
++
++def toggle_task(root, task_id):
++    if not isinstance(task_id, str):
++        raise OpenSpecError("Invalid task")
++    name, _, rest = task_id.partition(":")
++    index_text, _, digest = rest.partition(":")
++    if not index_text.isdigit() or len(digest) != 12:
++        raise OpenSpecError("Invalid task")
++    path = _change(root, name) / "tasks.md"
++    source = _read_tasks(path)
++    lines = source.split("\n")
++    index = int(index_text)
++    if index >= len(lines) or _line_id(name, index, lines[index]) != task_id:
++        raise OpenSpecError("tasks.md changed. Refresh and retry.")
++    match = TASK_LINE.match(lines[index])
++    if not match:
++        raise OpenSpecError("tasks.md changed. Refresh and retry.")
++    done = (match.group(3) or "").lower() == "x"
++    start, end = match.span(2)
++    lines[index] = lines[index][:start] + ("[ ]" if done else "[x]") + lines[index][end:]
++    mode = os.stat(path).st_mode & 0o7777
++    fd, temporary = tempfile.mkstemp(prefix=".tasks-", dir=path.parent)
++    try:
++        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
++            stream.write("\n".join(lines))
++        os.chmod(temporary, mode)
++        if _read_tasks(path) != source:
++            raise OpenSpecError("tasks.md changed. Refresh and retry.")
++        os.replace(temporary, path)
++    finally:
++        if os.path.exists(temporary):
++            os.unlink(temporary)
++    return "Task reopened" if done else "Task completed"
++
++
++def archive(root, name, env):
++    _change(root, name)
++    program = shutil.which("openspec", path=env.get("PATH"))
++    if not program:
++        raise OpenSpecError("Install the openspec CLI on this host to archive changes")
++    try:
++        result = subprocess.run([program, "archive", name, "--yes"], cwd=root, env=env,
++                                stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
++    except subprocess.TimeoutExpired as error:
++        raise OpenSpecError("openspec archive timed out") from error
++    output = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace")
++    output = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", output).strip()
++    if result.returncode:
++        raise OpenSpecError(output.splitlines()[-1] if output else "openspec archive failed")
++    return "Archived " + name
+diff --git a/workspace/project.py b/workspace/project.py
+index 81ebe09..ca905ae 100644
+--- a/workspace/project.py
++++ b/workspace/project.py
+@@ -44,6 +44,12 @@ except ImportError:
+     _pull_request_spec = importlib.util.spec_from_file_location("pull_request", Path(__file__).resolve().parent / "pull_request.py")
+     pull_request = importlib.util.module_from_spec(_pull_request_spec)
+     _pull_request_spec.loader.exec_module(pull_request)
++try:
++    import openspec_changes
++except ImportError:
++    _openspec_spec = importlib.util.spec_from_file_location("openspec_changes", Path(__file__).resolve().parent / "openspec_changes.py")
++    openspec_changes = importlib.util.module_from_spec(_openspec_spec)
++    _openspec_spec.loader.exec_module(openspec_changes)
+ 
+ 
+ class PathEvents:
+@@ -217,7 +223,7 @@ def _numstat(data):
+     return entries
+ 
+ 
+-def _status(data):
++def _status(data, renames=None):
+     """Porcelain v1 -z has destination first for renames/copies."""
+     fields, result, index = data.split(b"\0"), {}, 0
+     while index < len(fields) and fields[index]:
+@@ -234,6 +240,8 @@ def _status(data):
+         else:
+             result[path] = status_code
+         if "R" in status_code or "C" in status_code:
++            if renames is not None:
++                renames[path] = os.fsdecode(fields[index])
+             index += 1
+     return result
+ 
+@@ -352,7 +360,27 @@ class ProjectState:
+                     return repo
+         return None
+ 
++    def _shell_cwd(self):
++        lsof = "/usr/sbin/lsof" if os.access("/usr/sbin/lsof", os.X_OK) else "lsof"
++        try:
++            result = self._run([lsof, "-nPw", "-a", "-p", str(self.omp_pid), "-d", "cwd", "-Fn"],
++                               cwd=self._safe_cwd(), allowed=(0, 1))
++        except ProjectError:
++            return None
++        text = result.stdout.decode("utf-8", "replace")
++        for line in text.splitlines():
++            if line.startswith("n") and os.path.isabs(line[1:]) and os.path.isdir(line[1:]):
++                return line[1:]
++        return None
++
+     def _reconcile_cwd(self):
++        if self.provider == "shell":
++            # A shell pane's project is wherever the shell is now.
++            current = self._shell_cwd()
++            if current:
++                self._set_cwd(current)
++                return True
++            return False
+         if self.cwd != self._initial_cwd and os.path.isdir(self._initial_cwd):
+             self._set_cwd(self._initial_cwd)
+             return True
+@@ -458,11 +486,70 @@ class ProjectState:
+         self._file_counts[relative] = (stamp, counts)
+         return counts
+ 
++    def _file_status(self):
++        renames = {}
++        status = _status(self._git("status", "--porcelain=v1", "-z", "--untracked-files=all",
++                                   cwd=self.root).stdout, renames)
++        rows = []
++        for path, code in status.items():
++            conflict = "U" in code or code in ("DD", "AA")
++            for side, letter in enumerate(code if not conflict else " U"):
++                if letter == " " or (side == 0 and letter == "?"):
++                    continue
++                old = renames.get(path, "") if letter in "RC" else ""
++                # Never take a path from the UI. Reconstruct it from live porcelain.
++                key = _identity(self.root, path, old, code, str(side))
++                rows.append({"id": key, "path": path, "old": old, "code": letter, "staged": side == 0})
++        return status, rows
++
++    def _check_directory(self):
++        if self._closed or (self.provider == "shell" and self._shell_cwd() != self.cwd):
++            raise ProjectError("Project changed. Refresh and retry.")
++
++    def file_action(self, action, key):
++        with self._lock:
++            self._check_directory()
++            if not self._repository():
++                raise ProjectError("No Git repository")
++            row = next((item for item in self._file_status()[1] if item["id"] == key), None)
++            if not row:
++                raise ProjectError("File status changed. Refresh and retry.")
++            path, code, staged = row["path"], row["code"], row["staged"]
++            paths = [row["old"], path] if code == "R" else [path]
++            if action == "git-preview":
++                args = ["git", "--no-pager", "--literal-pathspecs", "diff",
++                        "--no-ext-diff", "--no-textconv", "--no-color"]
++                if code == "?":
++                    mode = os.lstat(Path(self.root) / path).st_mode
++                    if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
++                        raise ProjectError("Cannot preview this file type")
++                    args += ["--no-index", "--", "/dev/null", path]
++                else:
++                    args += (["--cached"] if staged else []) + ["--", *paths]
++                with tempfile.TemporaryFile() as out:
++                    result = subprocess.run(args, cwd=self.root, env=self._env, stdout=out,
++                                            stderr=subprocess.PIPE, timeout=10)
++                    if result.returncode and not (code == "?" and result.returncode == 1):
++                        raise ProjectError(_text(result.stderr.decode("utf-8", "replace")))
++                    out.seek(0)
++                    preview = out.read(self.DIFF_LIMIT + 1)
++                title = ("Staged · " if staged else "Working · ") + _text(path)
++                return {"title": title, "text": preview[:self.DIFF_LIMIT].decode("utf-8", "replace")}
++            if code == "U":
++                raise ProjectError("Resolve conflicts in a Git client")
++            if action == "git-unstage" and staged:
++                self._git("--literal-pathspecs", "reset", "-q", self._baseline()[0], "--", *paths, cwd=self.root)
++            elif action == "git-stage" and not staged:
++                self._git("--literal-pathspecs", "add", "--", *paths, cwd=self.root)
++            else:
++                raise ProjectError("Invalid Git action")
++            self.invalidate_git()
++            return ("Unstaged " if staged else "Staged ") + _text(path)
++
+     def _changes(self):
+         baseline, exists = self._baseline()
+         # Run from the root so every pathname has a single, unambiguous base.
+-        status = _status(self._git("status", "--porcelain=v1", "-z", "--untracked-files=all",
+-                                   cwd=self.root).stdout)
++        status, rows = self._file_status()
+         raw = self._git("diff", "--numstat", "-z", "--find-renames", "--no-ext-diff",
+                         "--no-textconv", baseline, "--", cwd=self.root).stdout
+         entries = _numstat(raw)
+@@ -488,6 +575,8 @@ class ProjectState:
+                    "removed": sum(e["removed"] for e in entries), "files": len({e["path"] for e in entries}),
+                    "staged": sum(code[0] not in (" ", "?") for code in status.values()),
+                    "reference": "HEAD", "headExists": exists,
++                   "rows": [dict(r, path=_text(r["path"]), old=_text(r["old"])) for r in rows[:500]],
++                   "omitted": max(0, len(rows) - 500),
+                    "entries": [{k: _text(v) if isinstance(v, str) else v for k, v in e.items()} for e in entries]}
+         if errors:
+             changes["incomplete"] = True
+@@ -1545,7 +1634,7 @@ class ProjectState:
+             self._run(editor[2])
+             return "已打开 " + editor[1]
+ 
+-    def commit(self, message):
++    def commit(self, message, expected_root=None):
+         if not isinstance(message, str) or not message.strip() or "\0" in message or len(message) > 65536:
+             raise ProjectError("提交信息不能为空、含 NUL 或超过 65536 字符")
+         with self._lock:
+@@ -1553,8 +1642,11 @@ class ProjectState:
+                 raise ProjectError("项目观察已关闭")
+             if not os.path.isdir(self.cwd) and not self._reconcile_cwd():
+                 raise ProjectError("工作目录不存在: " + _text(self.cwd))
++            self._check_directory()
+             if not self._repository():
+                 raise ProjectError("当前目录不是 Git 仓库")
++            if expected_root is not None and self.root != expected_root:
++                raise ProjectError("Project changed. Refresh and retry.")
+             baseline, _ = self._baseline()
+             staged = self._git("diff", "--cached", "--quiet", "--no-ext-diff", baseline, "--", allowed=(0, 1))
+             if staged.returncode == 0:
+@@ -1564,6 +1656,38 @@ class ProjectState:
+             result = self._git("commit", "--file=-", input=message.encode("utf-8"), timeout=120)
+             return _text(result.stdout.decode("utf-8", "replace").strip()) or "提交完成"
+ 
++    def _openspec_bounds(self):
++        stop = self.root if _within(self.cwd, self.root) else None
++        return self.cwd, stop
++
++    def _openspec(self):
++        start, stop = self._openspec_bounds()
++        return openspec_changes.snapshot(start, stop)
++
++    def _openspec_root(self):
++        start, stop = self._openspec_bounds()
++        root = openspec_changes.find_root(start, stop)
++        if root is None:
++            raise ProjectError("No openspec/changes in this checkout")
++        return root
++
++    def openspec_action(self, kind, request):
++        with self._lock:
++            self._check_directory()
++            root = self._openspec_root()
++            if str(root) != request.get("root"):
++                raise ProjectError("OpenSpec project changed. Refresh and retry.")
++            try:
++                if kind == "openspec-document":
++                    return openspec_changes.document(root, request["id"])
++                if kind == "openspec-toggle-task":
++                    return openspec_changes.toggle_task(root, request["id"])
++                if kind == "openspec-archive":
++                    return openspec_changes.archive(root, request["id"], self._env)
++                raise ProjectError("Invalid OpenSpec action")
++            except (OSError, UnicodeDecodeError, openspec_changes.OpenSpecError) as error:
++                raise ProjectError(_text(error)) from error
++
+     def diff(self):
+         if not os.path.isdir(self.cwd) and not self._reconcile_cwd():
+             raise ProjectError("工作目录不存在: " + _text(self.cwd))
+@@ -1725,7 +1849,7 @@ class ProjectState:
+         return result
+ 
+     def _lsof(self, pids, *arguments):
+-        result = self._run(["lsof", "-nP", "-a", "-p", ",".join(map(str, sorted(pids))), *arguments], cwd=self._safe_cwd(), allowed=(0, 1))
++        result = self._run(["lsof", "-nPw", "-a", "-p", ",".join(map(str, sorted(pids))), *arguments], cwd=self._safe_cwd(), allowed=(0, 1))
+         if result.returncode == 1 and result.stderr.strip():
+             raise ProjectError(_text(result.stderr.decode("utf-8", "replace").strip()))
+         return result.stdout.decode("utf-8", "replace")
+@@ -1774,7 +1898,7 @@ class ProjectState:
+         with _lsof_cache_guard:
+             if _lsof_listeners_cache["by_pid"] is not None and now < _lsof_listeners_cache["expires_at"]:
+                 return _lsof_listeners_cache["by_pid"]
+-        raw = self._run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-FpnT"], cwd=self._safe_cwd(), allowed=(0, 1))
++        raw = self._run(["lsof", "-nPw", "-iTCP", "-sTCP:LISTEN", "-FpnT"], cwd=self._safe_cwd(), allowed=(0, 1))
+         if raw.returncode == 1 and raw.stderr.strip():
+             raise ProjectError(_text(raw.stderr.decode("utf-8", "replace").strip()))
+         by_pid = {}
+@@ -2841,6 +2965,10 @@ class ProjectState:
+         dotgit = root / ".git"
+         paths = {root, Path(self.cwd), dotgit, self.config.parent, self.config}
+         paths.update(self.agy_watch_paths())
++        try:
++            paths.update(openspec_changes.watch_paths(*self._openspec_bounds()))
++        except (OSError, ValueError):
++            pass
+         gitdir = dotgit
+         try:
+             if dotgit.is_file():
+@@ -2967,6 +3095,13 @@ class ProjectState:
+         else:
+             snapshot["cwdMissing"] = True
+             errors.append("工作目录不存在: " + _text(self.cwd))
++        if cwd_ok:
++            try:
++                spec = self._openspec()
++                if spec is not None:
++                    snapshot["openspec"] = spec
++            except (OSError, ValueError, openspec_changes.OpenSpecError) as error:
++                errors.append("OpenSpec: " + _text(error))
+         prs = self._pr.cached_summaries(include_merged=show_merged_prs)
+         if prs:
+             snapshot["prs"] = prs
+diff --git a/workspace/worker.py b/workspace/worker.py
+index ef23ec0..b978c01 100644
+--- a/workspace/worker.py
++++ b/workspace/worker.py
+@@ -49,12 +49,12 @@ AGENTS = ("claude", "codex", "opencode", "pi", "omp", "agy")
+ ADDED_IN_PREFERENCES_V2 = ("claude", "opencode")
+ EDITORS = ("auto", *(spec[0] for spec in ProjectState.EDITOR_SPECS))
+ EDITOR_LABELS = {"auto": "Automatic", **{spec[0]: spec[1] for spec in ProjectState.EDITOR_SPECS}}
+-ENTRIES = ("editor", "terminal", "changes", "commit", "history", "pr", "subagents", "scripts", "servers", "tasks")
++ENTRIES = ("editor", "terminal", "changes", "commit", "history", "pr", "openspec", "subagents", "scripts", "servers", "tasks")
+ ADDED_ENTRIES_IN_PREFERENCES_V3 = ("pr",)
+ ADDED_ENTRIES_IN_PREFERENCES_V4 = ("history",)
+ HISTORY_LIMITS = ("15", "30", "60", "100")
+-EXPANDABLE_GROUPS = ("pr", "history", "agents", "scripts", "servers", "views")
+-DEFAULT_EXPANDED = ("pr", "agents", "scripts", "servers", "views")
++EXPANDABLE_GROUPS = ("pr", "history", "openspec", "agents", "scripts", "servers", "views")
++DEFAULT_EXPANDED = ("pr", "openspec", "agents", "scripts", "servers", "views")
+ UI_MODES = ("native", "tui")
+ DEFAULT_UI_MODE = "native"
+ DEFAULT_PREFERENCES = {
+@@ -183,7 +183,7 @@ def validate_source(root, live=True):
+     if digest(source["anchor"])[:10] != match[3]:
+         raise ValueError("root anchor identity mismatch")
+     provider = source.get("provider", "omp")
+-    if provider not in (*AGENTS, "omp-cli"):
++    if provider not in (*AGENTS, "omp-cli", "shell"):
+         raise ValueError("unknown workspace provider")
+     if provider != "omp" and (source.get("agents") != [] or source.get("capabilities")):
+         raise ValueError("Only native OMP may publish subagents or capabilities")
+@@ -890,6 +890,9 @@ class ProjectSlot:
+                 int(prefs["historyLimit"]),
+                 show_merged_prs=bool(prefs.get("showMergedPrs", False)),
+             )
++            # The full numstat list stays in the checkout cache for watch paths.
++            # Send just the per-side file list across the bounded UI transport.
++            snapshot["changes"] = {k: v for k, v in snapshot["changes"].items() if k != "entries"}
+             snapshot["entries"] = prefs["entries"]
+             snapshot["defaultExpanded"] = list(prefs.get("defaultExpanded", DEFAULT_EXPANDED))
+             snapshot["showMergedPrs"] = bool(prefs.get("showMergedPrs", False))
+@@ -899,7 +902,11 @@ class ProjectSlot:
+         if kind == "show-commit":
+             return project.show_commit(request.get("id"))
+         if kind == "commit":
+-            return project.commit(request.get("message"))
++            return project.commit(request.get("message"), request.get("root"))
++        if kind in ("openspec-toggle-task", "openspec-archive", "openspec-document"):
++            return project.openspec_action(kind, request)
++        if kind in ("git-preview", "git-stage", "git-unstage"):
++            return project.file_action(kind, request["id"])
+         if kind == "run-script":
+             return project.run_script(request.get("id"))
+         if kind == "run-script-terminal":
+@@ -1607,8 +1614,27 @@ class Watcher:
+                     slot.pr_force = True
+                 return
+             if action not in ("diff", "show-commit", "commit", "run-script", "run-script-terminal", "open-task", "open-agent-task",
+-                              "close-task", "stop-task", "restart-task", "open-editor", "open-url", "open-pr-url", "draft-pr"):
++                              "close-task", "stop-task", "restart-task", "open-editor", "open-url", "open-pr-url", "draft-pr",
++                              "openspec-toggle-task", "openspec-archive", "openspec-document",
++                              "git-preview", "git-stage", "git-unstage"):
+                 raise ValueError("unknown project action")
++            if action in ("git-preview", "git-stage", "git-unstage"):
++                rows = slot.snapshot.get("changes", {}).get("rows", [])
++                if not any(row["id"] == request.get("id") for row in rows):
++                    raise ValueError("file is not in current project snapshot")
++            if action in ("openspec-toggle-task", "openspec-archive", "openspec-document"):
++                spec = slot.snapshot.get("openspec") or {}
++                if not spec.get("root") or request.get("root") != spec["root"]:
++                    raise ValueError("OpenSpec project changed. Refresh and retry.")
++                changes = spec.get("changes") or []
++                if action == "openspec-archive":
++                    known = {change.get("name") for change in changes}
++                elif action == "openspec-document":
++                    known = {c["name"] + "/" + doc for c in changes for doc in c.get("documents", [])}
++                else:
++                    known = {task.get("id") for change in changes for task in change.get("tasks") or []}
++                if not isinstance(request.get("id"), str) or request["id"] not in known:
++                    raise ValueError("item is not in current project snapshot")
+             if action in ("run-script", "run-script-terminal", "open-task", "open-agent-task", "open-url", "stop-task", "restart-task", "show-commit"):
+                 if action == "open-url":
+                     rows = slot.snapshot.get("servers", [])
+@@ -1658,9 +1684,9 @@ class Watcher:
+                         if result is not None:
+                             self.emit({"type": "response", "root": key, "event": {
+                                 "type": "draft-input", "text": result["text"], "notice": result["notice"]}})
+-                    elif kind == "show-commit":
++                    elif kind in ("show-commit", "git-preview", "openspec-document"):
+                         self.emit({"type": "response", "root": key, "event": {
+-                            "type": "diff", "title": result["title"], "text": text(result["text"], 120000)}})
++                            "type": "diff", "markdown": kind == "openspec-document", "title": result["title"], "text": text(result["text"], 120000)}})
+                     elif kind != "close-task":
+                         self.emit({"type": "response", "root": key, "event": {
+                             "type": "diff" if kind == "diff" else "notice", "text": text(result, 120000 if kind == "diff" else 2000)}})

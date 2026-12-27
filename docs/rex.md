@@ -40,7 +40,7 @@ Press Ctrl+Q, release it, then press the second key. Ctrl+B stays available to t
 | `r` | Toggle the Mac app's Quick Terminal |
 | `w` | Enter an HTTP(S) URL, hostname or local port |
 | `f`, `G` | Milo file tree, rex-info |
-| `g`, `o` | Changes or OpenSpec in the same right sidebar |
+| `g`, `o` | Right sidebar with Git changes and OpenSpec |
 | `O` | Floating OpenSpec browser |
 
 When the managed Neovim runs directly in a Rex pane, Ctrl+H/J/K/L in Normal mode moves to a Neovim split first, then to a Rex pane at the edge. Rex passes these keys through when Vim or Neovim runs in the foreground. For other programs, Rex moves to the adjacent pane and passes unmatched keys back to the terminal except Ctrl+L. Use Cmd+Option+Arrow to move directly between Rex panes.
@@ -51,31 +51,34 @@ Rex has no Prompts panel on **Ctrl+Q then i**. Use **Cmd+Shift+Up/Down** to jump
 
 ## Right sidebar
 
-The [sidebar](../config/rex/workstation/rex-sidebar/) runs locally with Node 24, Git and Rex. The workstation link includes it. No npm install is needed. Use `rex config reload` after changing Lua and reopen the panel after changing TypeScript.
+The right sidebar is [HanryYu/rex-sidebar](https://github.com/HanryYu/rex-sidebar) with the [OpenSpec patch](../config/rex/workstation/rex-sidebar.patch) from this repository. It is a pane in the Rex layout, so it follows splits, zoom, tabs and the theme.
 
-**Ctrl+Q then g** opens Changes. **Ctrl+Q then o** opens OpenSpec. Both shortcuts share one panel. Repeat the active shortcut to close it. Cmd+B still controls Rex's left sidebar.
+```bash
+bash scripts/mac/37_rex_sidebar.sh
+```
 
-### Native macOS panel
+The script needs Git, Cargo with Rust 1.91 or newer, and Python 3.9 or newer. It fetches the pinned upstream commit, applies the patch, builds the panel and installs it in `~/.local/share/rex/workstation/rex-sidebar`, then reloads Rex. It does not run the upstream installer, so `init.lua` stays a link and no agent hooks are added. Rerun it after changing the patch. The script backs up the previous build under `~/.dotfiles_backup/` and preserves sidebar preferences. `checkhealth.sh` warns when the build is older. A first install shows only **Changes**, **Commit staged** and **OpenSpec** in the mouse-driven panel. **Sidebar Settings** in the command palette changes this and is kept across rebuilds.
 
-With the workstation configuration linked, run `bash scripts/mac/37_rex_sidebar.sh` to build and install the optional SwiftUI panel using the Xcode Command Line Tools. Run `rex config reload` after updating Lua. Rebuild after editing Swift. Close any previous sidebar before opening the new one.
+Focus a coding agent pane such as Claude Code or Codex, or a plain shell, then press **Ctrl+Q then g** for the **Git** tab or **Ctrl+Q then o** for the **OpenSpec** tab. The two tabs share one sidebar and show separate pages. The other tab's shortcut switches tabs; the active tab's shortcut closes the sidebar. In the sidebar, click a tab, or press **1**, **2**, **[** or **]**. It attaches to the agent's project, or to the shell's current directory and follows `cd`. A pane running another program, such as Vim, is refused until that program exits. Without the sidebar installed, **g** and **o** open Lazygit and the OpenSpec browser instead.
 
-The panel runs in a separate macOS window. It docks outside Rex's right edge when space permits and overlays the right edge otherwise. Drag its edge to change the width. It leaves terminal focus and zoom intact on launch, hides when switching apps and follows the focused terminal of the launching session. When switching Rex sessions, use either shortcut in the new session to retarget the panel. Check the project name before editing.
+The sidebar always takes the right edge of the whole Rex window, beside every pane, and slides in from the right. If a pane is zoomed, opening the sidebar restores the layout first. Each window has at most one sidebar. While it is open, it follows the focused agent pane: focusing another agent pane, switching to a tab with one, or moving the agent pane to another tab moves the sidebar to that pane's project. Within a tab the sidebar is replaced in place, keeping its width and tab, so the other panes do not resize. Focusing a shell that has not opened the sidebar yet, or a zoomed pane, leaves it in place. When Rex evens out the columns, the sidebar returns to its width.
 
-- Click a file or task to preview it. Drag the divider to resize the preview. Click the selected row again to dismiss it.
-- **Changes** groups staged, working and untracked files. Use **+** to stage or **−** to unstage. **Commit…** asks for confirmation before committing all staged files.
-- **OpenSpec** shows progress for each active change. Expand a change to browse documents and check tasks in `tasks.md`. **Apply**, **Verify** and **Archive** only copy commands for use in an agent.
-- Click **×** to close. To restore the terminal sidebar, move `~/.local/share/rex/workstation/bin/rex-sidebar` out of that directory while the panel is closed. The next shortcut uses the fallback. Remote sessions keep their standalone tools.
+The tabs stay above the project and branch while the details scroll. In remote sessions, **g** and **o** use Lazygit and `openspec view` on the remote host. Rex 1.1 or later also supports an optional keyboard-only native block.
 
-### Terminal fallback
+### Git
 
-Without the native helper, the right pane starts at 34% of the tab width. It follows the last focused local terminal in that tab, checking about every 1.5 seconds. Other tabs pause content refresh. Press `q` to close it.
+- Click **Changes** for the combined diff against `HEAD`. Click a file or press Enter for its individual diff. The file list groups modifications (amber), additions including untracked files (green), renames (purple), deletions and conflicts (red). Click a heading to fold it.
+- Click **+** to stage a file or **−** to unstage it. Space does the same for the focused file. Partially staged files have two rows. Staging the working copy stages all remaining edits in that file. Use Lazygit for individual hunks and conflicts.
+- **Commit staged** prompts for a message and commits only staged changes. The file list displays up to 500 rows.
 
-- Click a tab or press `Tab`, `1` or `2`. Click a row or use ↑/↓. Space folds a group. Enter expands the preview, J/K scroll it, and Esc returns. Press `r` to refresh or `?` for help.
-- **Changes** shows ✓ for staged files and ○ for working files. Partially staged files have two rows. Space on a file stages or unstages that side. Press `c`, enter a message, then press Enter again to confirm a local commit of **all** staged files. Esc cancels. Use Lazygit for conflicts or hunk editing.
-- **OpenSpec** searches upwards for `openspec/`. It shows active changes, proposal, design, spec deltas and tasks. Space on a task updates its checkbox in `tasks.md`. If the file changed since the last read, refresh and retry. On a change or its children, `a`, `v` and `x` copy `/opsx:apply`, `/opsx:verify` and `/opsx:archive` with the change name. Paste into an agent that supports these commands. Copying runs nothing.
-- **Other tools** remain available through Cmd+Shift+P under **Toggle Lazygit** and **Toggle OpenSpec browser**. Remote sessions use the previous Lazygit and OpenSpec CLI actions.
+### OpenSpec
 
-To add a plugin, implement [Plugin](../config/rex/workstation/rex-sidebar/core.mts) in `plugins/<name>.mts` and register it in the `plugins` array in [app.mts](../config/rex/workstation/rex-sidebar/app.mts). Use a lowercase alphabetic ID and stable row IDs. Keep `load` and `preview` read-only because they run on refresh. Return a `toggle` callback for changes triggered by Space. Test a plugin from a project directory with `node ~/.config/rex/workstation/rex-sidebar/app.mts openspec`.
+- If there is no OpenSpec workspace or no active change, click a suggested command to copy it. Edit the example change name before running the command in a terminal.
+- The summary shows active changes and task progress. Expand a change to preview its proposal, design, tasks and spec deltas. Click a checkbox row or press Enter to update `tasks.md`. Fenced code examples are ignored. In the mouse panel, lists with more than four tasks put pending work first and fold completed tasks. **Show more** expands a long description.
+- On a change or its children, **a**, **v** and **x** copy the corresponding `/opsx:apply`, `/opsx:verify` or `/opsx:archive` command. The **Copy command** rows in the mouse panel do the same.
+- **Archive** followed by **Confirm**, or **Shift+A** twice on the change, runs `openspec archive <change> --yes`. This requires the local OpenSpec CLI. Esc or a project switch cancels the confirmation.
+
+To remove it, delete `~/.local/share/rex/workstation/rex-sidebar` while Rex is closed and run `rex config reload`.
 
 ## Navigation pickers
 
@@ -106,6 +109,6 @@ For the numbered top tabs, choose **Settings → Interface → Toolbar → Toolb
 
 ## Checks and rollback
 
-Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `node --test tests/rex-sidebar.mts` with Node 24 to test the plugins in disposable repositories. Run `bash scripts/mac/checkhealth.sh` after deployment to verify the links.
+Run `bash tests/rex.sh` with LuaJIT or Lua installed. It uses a temporary home and tests config loading, backups, repeated linking, navigation and routing. Run `bash scripts/mac/37_rex_sidebar.sh --test` with Lua and the Rex CLI installed and Rex running. This applies the patch in a temporary checkout and runs the Python, Rust and Lua suites without installing anything. Run `bash scripts/mac/checkhealth.sh` after deployment to verify the links.
 
-To roll back, close tool panes, stop the optional tracker if enabled, unlink only the managed `init.lua` and `workstation` symlinks, and restore any originals from the timestamped backup. Reload from Rex's command palette. Mac appearance settings persist independently and can be changed in Settings.
+To roll back, close tool panes, stop the optional tracker if enabled, unlink only the managed `init.lua`, `workstation` and `rex_sidebar_block.lua` symlinks, and restore any originals from the timestamped backup. Reload from Rex's command palette. Mac appearance settings persist independently and can be changed in Settings.

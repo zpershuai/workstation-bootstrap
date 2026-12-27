@@ -36,6 +36,7 @@ if [[ -x "${REX_BIN}" ]] && ! is_dry_run; then
 fi
 safe_link "${ROOT_DIR}/config/rex/workstation" "${CONFIG_DIR}/workstation"
 safe_link "${ROOT_DIR}/config/rex/init.lua" "${CONFIG_DIR}/init.lua"
+safe_link "${ROOT_DIR}/config/rex/rex_sidebar_block.lua" "${CONFIG_DIR}/rex_sidebar_block.lua"
 
 if [[ -n "${1:-}" ]]; then
   if [[ "$1" == "--plugins" || "$1" == "--tracker" ]]; then

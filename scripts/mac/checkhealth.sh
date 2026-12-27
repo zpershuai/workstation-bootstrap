@@ -43,6 +43,14 @@ if [[ "${WITH_REX:-1}" == "1" ]]; then
   rex_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/rex"
   expect_link "${ROOT_DIR}/config/rex/init.lua" "${rex_dir}/init.lua"
   expect_link "${ROOT_DIR}/config/rex/workstation" "${rex_dir}/workstation"
+  expect_link "${ROOT_DIR}/config/rex/rex_sidebar_block.lua" "${rex_dir}/rex_sidebar_block.lua"
+  sidebar="${HOME}/.local/share/rex/workstation/rex-sidebar"
+  if [[ ! -x "${sidebar}/workspace/rex-workspace-panel" ]]; then
+    warn "Missing Rex Sidebar. Run bash scripts/mac/37_rex_sidebar.sh"
+  elif ! grep -q "$(shasum -a 256 "${ROOT_DIR}/config/rex/workstation/rex-sidebar.patch" | cut -d' ' -f1)" \
+      "${sidebar}/.workstation-build" 2>/dev/null; then
+    warn "Rex Sidebar is older than its patch. Run bash scripts/mac/37_rex_sidebar.sh"
+  fi
 fi
 expect_link "${ROOT_DIR}/config/starship.toml" "${HOME}/.config/starship.toml"
 if command -v yazi >/dev/null 2>&1; then

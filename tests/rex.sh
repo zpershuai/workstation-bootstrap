@@ -28,6 +28,10 @@ bash scripts/mac/31_rex.sh
 bash scripts/mac/31_rex.sh
 [[ "$(readlink "${XDG_CONFIG_HOME}/rex/init.lua")" == "${ROOT_DIR}/config/rex/init.lua" ]]
 [[ "$(readlink "${XDG_CONFIG_HOME}/rex/workstation")" == "${ROOT_DIR}/config/rex/workstation" ]]
+[[ "$(readlink "${XDG_CONFIG_HOME}/rex/rex_sidebar_block.lua")" == "${ROOT_DIR}/config/rex/rex_sidebar_block.lua" ]]
+[[ "$(DRY_RUN=1 bash scripts/mac/37_rex_sidebar.sh)" == *"would build Rex Sidebar"* ]]
+[[ "$(DRY_RUN=1 bash scripts/mac/37_rex_sidebar.sh --test)" == *"would test Rex Sidebar"* ]]
+[[ ! -e "${HOME}/.local/share/rex/workstation/rex-sidebar" ]] || die "Sidebar dry run wrote files"
 [[ "$(readlink "${TEST_HOME}"/.dotfiles_backup/*/init.lua)" == "${ROOT_DIR}/README.md" ]]
 
 if command -v rex >/dev/null 2>&1; then
@@ -38,7 +42,7 @@ fi
 if [[ -x "${rex_bin}" ]]; then
   "${rex_bin}" config check --json | jq -e '
     (.diagnostics | length == 0) and .bindings >= 90 and
-    ([.actions[].name] | contains(["ws_files", "ws_browser", "ws_openspec", "ws_agents"]))'
+    ([.actions[].name] | contains(["ws_files", "ws_browser", "ws_openspec_tool", "ws_agents"]))'
 fi
 if command -v luajit >/dev/null 2>&1; then
   luajit tests/rex.lua

@@ -68,58 +68,41 @@ assert(focused == context.block_id, "keyboard fallback moved a zoomed pane")
 
 local split, chrome, split_error, zoom_error
 do
-  local old_bin, old_find = tools.rex_bin, tools.find
+  -- Without an installed Rex Sidebar, g and o open the standalone tools.
+  assert(bindings["ctrl+q>g"][1] == "ws_changes_tool" and bindings["ctrl+q>o"][1] == "ws_openspec_tool")
+  assert(actions.ws_changes_tool and actions.ws_openspec_tool and not actions.ws_changes)
+  -- When installed, both keys toggle the one sidebar that holds Changes and OpenSpec.
+  local old_exists, old_find, old_bin, old_dofile = tools.exists, tools.find, tools.rex_bin, dofile
+  local sidebar_init = tools.root .. "/rex-sidebar/workspace/lua/init.lua"
+  local options
+  tools.exists = function(path) return path == sidebar_init or old_exists(path) end
+  tools.find = function(name) return name == "python3" and "/test/python3" or old_find(name) end
   tools.rex_bin = "/test/rex"
-  tools.find = function(name) assert(name == "node"); return "/test/node" end
-  local tiled = { layout = { split = { split_id = "root" } }, blocks = {} }
-  local view = rex.session.view
-  function rex.session.view()
-    return { active_window_id = "tab", windows = { { window_id = "tab", layers = { tiled } } } }
+  dofile = function(path)
+    if path ~= sidebar_init then return old_dofile(path) end
+    return function(value) options = value end
   end
+  package.loaded["workstation.sidebar"] = nil
+  for key in pairs(bindings) do bindings[key] = nil end
+  old_dofile("config/rex/workstation/keys.lua")
+  assert(options.python == "/test/python3" and options.rex == "/test/rex")
+  assert(options.state_dir == tools.root .. "/rex-sidebar/state")
+  assert(bindings["ctrl+q>g"][1] == "rex_sidebar_git" and bindings["ctrl+q>o"][1] == "rex_sidebar_openspec")
+  local old_blocks, old_split = rex.session.list_blocks, rex.session.new_split
+  function rex.session.list_blocks() return { blocks = {} } end
+  local command
   function rex.session.new_split(args)
-    assert(args.anchor_id == "root" and args.side == "after" and args.ratio == 0.66)
-    local block = args.layout.block
-    assert(block.options.command[2]:match("rex%-sidebar/app.mts$"))
-    assert(block.options.cwd == "/project dir" and block.options.command[3] == "changes")
-    assert(#tiled.blocks == 0)
-    tiled.blocks[1] = { block_id = "sidebar", label = block.label }
-    return { block_ids = { "sidebar" } }
+    command = args.layout.block.options.command
+    return { block_ids = { "remote" } }
   end
-  function rex.session.set_block_label(args)
-    assert(args.block_id == "sidebar")
-    tiled.blocks[1].label = args.label
-    return {}
-  end
-  function rex.session.focus_block(args) assert(args.block_id == "sidebar") end
-  actions[bindings["ctrl+q>g"][1]](context)
-  assert(tiled.blocks[1].label == "ws-sidebar-changes")
-  actions[bindings["ctrl+q>o"][1]](context)
-  assert(tiled.blocks[1].label == "ws-sidebar-openspec")
-  actions.ws_openspec(context)
-  assert(tiled.blocks[1].label == "ws-sidebar-hide")
-  assert(actions.ws_changes_tool and actions.ws_openspec_tool)
-  tiled.blocks = { { block_id = "agent", host_id = "mac" } }
-  local old_exists = tools.exists
-  tools.exists = function(path) return path == tools.root .. "/bin/rex-sidebar" end
-  local launched
-  rex.exec = { start = function(argv, options)
-    assert(options.detach and argv[2]:match("rex%-sidebar/native.mts$"))
-    assert(argv[6] == "local-session" and argv[7] == "mac")
-    launched = argv[5]
-    return {}
-  end }
-  function rex.session.view()
-    return { session_id = "local-session", active_window_id = "tab",
-      windows = { { window_id = "tab", layers = { tiled } } } }
-  end
-  actions[bindings["ctrl+q>g"][1]](context)
-  assert(launched == "changes")
-  actions[bindings["ctrl+q>o"][1]](context)
-  assert(launched == "openspec")
-  rex.exec = nil
-  tools.exists = old_exists
-  rex.session.view = view
-  tools.rex_bin, tools.find = old_bin, old_find
+  function rex.session.focus_block(args) assert(args.block_id == "remote") end
+  local remote = { block_id = context.block_id, server = "linux" }
+  options.remote_tool(remote, "git")
+  assert(command[1] == "lazygit")
+  options.remote_tool(remote, "openspec")
+  assert(command[1] == "openspec" and command[2] == "view")
+  rex.session.list_blocks, rex.session.new_split, rex.session.focus_block = old_blocks, old_split, nil
+  dofile, tools.exists, tools.find, tools.rex_bin = old_dofile, old_exists, old_find, old_bin
 end
 local window = { window_id = "tab", focused_block_id = context.block_id }
 function rex.session.view()
