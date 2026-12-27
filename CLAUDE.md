@@ -57,7 +57,7 @@ Modules are named with numeric prefixes (`NN_topic.sh`) to enforce execution ord
 | `00_prereq.sh` | System prerequisites (Xcode CLT, Homebrew, core tools) |
 | `05_fonts.sh` | Copy fonts from `misc/fonts/` to `~/Library/Fonts` |
 | `10_brew.sh` / `10_apt.sh` | Package manager installation and bundle |
-| `15_terminal.sh` | Optional Herdr CLI, Herdr Desktop on Apple silicon, and logo-ls |
+| `15_terminal.sh` | Optional Herdr CLI and Herdr Desktop on Apple silicon |
 | `20_npm.sh` | Global npm packages |
 | `25_repos.sh` | External config repo synchronization |
 | `30_dotfiles.sh` | Symlink dotfiles from `config/` to home |

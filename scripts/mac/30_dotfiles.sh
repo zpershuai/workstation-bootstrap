@@ -15,6 +15,7 @@ safe_link "${ROOT_DIR}/config/git/gitconfig.base" "${HOME}/.config/git/.gitconfi
 
 ensure_dir "${HOME}/.config"
 safe_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
+safe_link "${ROOT_DIR}/config/eza/theme.yml" "${HOME}/.config/eza/theme.yml"
 safe_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
 if [[ "${WITH_HERDR:-0}" == "1" ]]; then
   safe_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"

@@ -61,17 +61,17 @@ ensure_dir "${DATA}"
 mkdir -p -m 700 "${PREFIX}"
 
 seed_preferences() {
-  # Only Git changes and OpenSpec, with the mouse-driven panel. Existing settings stay.
+  # Open manually by default. Preserve any later choices in Sidebar Settings.
   [[ -e "${PREFIX}/state/preferences.json" ]] && return
   python3 -B - "${MODULE}" "${PREFIX}/state" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import worker
-prefs = dict(worker.DEFAULT_PREFERENCES, entries=["changes", "commit", "openspec"], uiMode="tui")
+prefs = dict(worker.DEFAULT_PREFERENCES, autoShow=[], entries=["changes", "commit", "openspec"], uiMode="tui")
 worker.atomic_json(Path(sys.argv[2]), worker.PREFERENCES_NAME, prefs)
 PY
-  log "Rex Sidebar shows Git changes and OpenSpec. Change entries in Sidebar Settings."
+  log "Rex Sidebar opens manually. Configure Auto-show for agents in Sidebar Settings."
 }
 
 retire_legacy_panel() {

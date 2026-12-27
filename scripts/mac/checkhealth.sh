@@ -35,6 +35,7 @@ if [[ "${WITH_CLAUDE:-0}" == "1" ]]; then
 fi
 expect_link "${ROOT_DIR}/misc/dotfiles" "${HOME}/.dotfiles"
 expect_link "${ROOT_DIR}/config/fish" "${HOME}/.config/fish"
+expect_link "${ROOT_DIR}/config/eza/theme.yml" "${HOME}/.config/eza/theme.yml"
 expect_link "${ROOT_DIR}/config/ghostty" "${HOME}/.config/ghostty"
 if [[ "${WITH_HERDR:-0}" == "1" ]]; then
   expect_link "${ROOT_DIR}/config/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
@@ -63,6 +64,12 @@ expect_link "${ROOT_DIR}/config/git/gitconfig" "${HOME}/.gitconfig"
 expect_link "${ROOT_DIR}/config/git/gitconfig.base" "${HOME}/.config/git/.gitconfig.base"
 
 log "Checking shell runtime"
+if eza --icons=always -d "${ROOT_DIR}" >/dev/null 2>&1; then
+  log "OK: eza supports file icons"
+else
+  warn "Cannot display file icons with eza. Check your installation with brew info eza."
+fi
+
 if [[ "${WITH_HERDR:-0}" == "1" ]]; then
   if ! command -v herdr >/dev/null 2>&1 && [[ ! -x "${HOME}/.local/bin/herdr" ]]; then
     warn "Missing Herdr CLI. Run WITH_HERDR=1 bash scripts/mac/15_terminal.sh"

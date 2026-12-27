@@ -1,0 +1,4 @@
+# The bundled SauceCodePro Nerd Font lacks eza's default YAML glyph.
+extensions:
+  yaml: { icon: { glyph: "\uF013" } }
+  yml: { icon: { glyph: "\uF013" } }

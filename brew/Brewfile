@@ -6,6 +6,7 @@ brew "zoxide"
 
 # CLI utilities
 brew "bat"
+brew "eza"
 brew "fd"
 brew "trash"
 brew "the_silver_searcher"
