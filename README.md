@@ -3,7 +3,7 @@
 > Goal: Turn a freshly installed machine into my daily dev environment in a repeatable, auditable, and idempotent way.
 >
 > Scope (Phase 1): macOS  
-> Future (Phase 2): Ubuntu  
+> Ubuntu currently supports [Rex configuration and the optional sidebar](docs/rex.md#linux-host).
 > Out of scope: Windows
 
 ---

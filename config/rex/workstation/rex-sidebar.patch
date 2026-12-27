@@ -62,7 +62,7 @@ index 8f19c82..fddad4f 100644
  rex = saved_rex
  print("Lua sidebar block checks passed: " .. checks)
 diff --git a/tests/test_controller.lua b/tests/test_controller.lua
-index c47a279..2d8a982 100644
+index c47a279..344d984 100644
 --- a/tests/test_controller.lua
 +++ b/tests/test_controller.lua
 @@ -21,7 +21,7 @@ local function clone(value)
@@ -91,23 +91,45 @@ index c47a279..2d8a982 100644
        before = args.side == "before" and fresh or node,
        after = args.side == "before" and node or fresh } }
    end
-@@ -662,7 +665,11 @@ rex = {json = {encode = encode}, exec = exec, action = function(action) actions[
+@@ -662,7 +665,18 @@ rex = {json = {encode = encode}, exec = exec, action = function(action) actions[
    log = function() end}
  local init = dofile(base .. "/workspace/lua/init.lua")
  init({module = "/installed/workspace", python = "/custom/python3", rex = "/custom/rex",
 +  remote_tool = function(ctx, tab) return ctx.server .. "/" .. tab end,
    scan_dir = "/installed/sources", state_dir = "/installed/state"})
 +local remote = { session_id = "session", block_id = "main", server = "linux" }
-+check(actions.rex_sidebar_git.run(remote) == "linux/git" and actions.rex_sidebar_openspec.run(remote) == "linux/openspec",
-+  "remote shortcuts use configured CLI tools")
++for _, tab in ipairs({"git", "openspec"}) do
++  local name = "rex_sidebar_" .. tab
++  check(actions[name].run(remote).ok and rpc_calls[#rpc_calls].args.action == name and #calls == 0,
++    "remote shortcuts forward to the Linux sidebar")
++  rpc_responses = {{err = "action " .. name .. " not found (status=404 code=not_found)"}}
++  check(actions[name].run(remote) == "linux/" .. tab, "missing remote sidebar uses configured CLI tools")
++  rpc_responses = {{err = "connection failed"}}
++  check(not pcall(actions[name].run, remote), "remote failures must not open an unrelated CLI")
++end
  check(actions.rex_sidebar_toggle.title == "Toggle Sidebar" and
    actions.rex_sidebar_show.title == "Show Sidebar" and
    actions.rex_sidebar_hide.title == "Hide Sidebar" and not actions.rex_sidebar_omp_show,
 diff --git a/tests/test_enroll.py b/tests/test_enroll.py
-index e4b9c1e..2a5d4f1 100644
+index e4b9c1e..1e1fcc0 100644
 --- a/tests/test_enroll.py
 +++ b/tests/test_enroll.py
-@@ -454,8 +454,13 @@ class Enrollment(unittest.TestCase):
+@@ -378,6 +378,14 @@ class Enrollment(unittest.TestCase):
+         second = (WINDOW, dict(self.owner, _arguments="second"), "pi")
+         self.assertFalse(enroll.same_owner(first, second))
+
++    @unittest.skipUnless(sys.platform == "linux", "requires Linux procfs")
++    def test_linux_foreground_argv(self):
++        args = [sys.executable, "-c", "import sys; sys.stdin.read()", "two words", "", "line\nbreak"]
++        with subprocess.Popen(args, stdin=subprocess.PIPE) as child:
++            executable, actual = enroll.process_arguments(child.pid)
++            self.assertTrue(os.path.samefile(executable, sys.executable))
++            self.assertEqual(actual, args)
++
+     def test_native_argument_reader_preserves_spaces_empty_values_and_boundaries(self):
+         arguments = ["/native/node", "/installed package/dist/cli.js", "--", "", "line\nbreak"]
+         data = struct.pack("=i", len(arguments)) + b"/native/node\0\0\0"
+@@ -454,8 +462,13 @@ class Enrollment(unittest.TestCase):
                  enroll.foreground("rex", SESSION, ANCHOR, self.environment)
  
      def test_shell_random_pid_and_foreign_owner_are_rejected(self):
@@ -589,7 +611,7 @@ index 5126b69..836af40 100644
          slot = self.observe()
          marker = self.repo / "ran"
 diff --git a/workspace/enroll.py b/workspace/enroll.py
-index 66a5c27..1056846 100755
+index 66a5c27..e6ec7c3 100755
 --- a/workspace/enroll.py
 +++ b/workspace/enroll.py
 @@ -29,6 +29,9 @@ BREW_PREFIXES = (Path("/opt/homebrew"), Path("/usr/local"))
@@ -602,7 +624,28 @@ index 66a5c27..1056846 100755
  def _under_brew(path, *families):
      for prefix in BREW_PREFIXES:
          resolved_prefix = prefix.resolve() if prefix.exists() else prefix
-@@ -459,8 +462,11 @@ def foreground(binary, session, anchor, environment, *, auto=False):
+@@ -247,8 +250,19 @@ def rex_call(binary, environment, *arguments):
+
+ def process_arguments(pid):
+     """Read only the exact PID's argv; never parse ps's ambiguous shell text."""
++    if sys.platform == "linux":
++        proc = Path("/proc") / str(pid)
++        try:
++            executable = os.readlink(proc / "exe")
++            with (proc / "cmdline").open("rb") as stream:
++                data = stream.read(1024 * 1024 + 1)
++        except OSError as error:
++            raise ValueError("Foreground arguments are unavailable") from error
++        if len(data) > 1024 * 1024 or not data.endswith(b"\0"):
++            raise ValueError("Foreground arguments are incomplete")
++        return executable, [os.fsdecode(value) for value in data[:-1].split(b"\0")]
+     if sys.platform != "darwin":
+-        raise ValueError("Enrollment requires readable native macOS process arguments")
++        raise ValueError("Enrollment requires Linux or macOS process arguments")
+     libc = ctypes.CDLL(None, use_errno=True)
+     mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2, pid
+     buffer = ctypes.create_string_buffer(1024 * 1024)
+@@ -459,8 +473,11 @@ def foreground(binary, session, anchor, environment, *, auto=False):
          pi_owner = pi_foreground(owner)
          if pi_owner is not None:
              owner, provider = pi_owner, "pi"
@@ -1202,10 +1245,30 @@ index 43ac575..304ebc2 100644
          and (kind == "commit" or kind == "open-editor" or kind == "run-script")
          and type(state.project) == "table" and next(state.project) ~= nil
 diff --git a/workspace/lua/init.lua b/workspace/lua/init.lua
-index 3237f76..2e3ef8c 100644
+index 3237f76..27ad3b6 100644
 --- a/workspace/lua/init.lua
 +++ b/workspace/lua/init.lua
-@@ -86,6 +86,12 @@ return function(options)
+@@ -51,7 +51,7 @@ return function(options)
+         return cleaned ~= "" and cleaned or raw
+     end
+
+-    local function forward_remote(ctx, action_name)
++    local function forward_remote(ctx, action_name, tab)
+         local res, err = rex.call("client.action", {
+             action = action_name,
+             session_id = ctx.session_id,
+@@ -66,6 +66,10 @@ return function(options)
+             })
+         end
+         if not res then
++            if tab and options.remote_tool and type(err) == "string"
++                and err:find("code=not_found", 1, true) and err:find(action_name, 1, true) then
++                return options.remote_tool(ctx, tab)
++            end
+             error(clean_remote_error(err, ctx.server, action_name), 0)
+         end
+         return type(res) == "table" and res.result or {action = action_name}
+@@ -86,6 +90,12 @@ return function(options)
          return list
      end
  
@@ -1218,7 +1281,7 @@ index 3237f76..2e3ef8c 100644
      local function exec_json(argv, opts)
          local result, err = rex.exec(argv, opts or {timeout = 5})
          if not result or not result.ok then
-@@ -126,6 +132,13 @@ return function(options)
+@@ -126,6 +136,13 @@ return function(options)
                          "--scan-dir", scan_dir, "--session", ctx.session_id, "--anchor", ctx.block_id
                      ), {timeout = 25})
                      if not result or not result.ok then error(failure(result, err), 0) end
@@ -1232,7 +1295,7 @@ index 3237f76..2e3ef8c 100644
                  else
                      error(message, 0)
                  end
-@@ -182,6 +195,7 @@ return function(options)
+@@ -182,6 +199,7 @@ return function(options)
          commit = {title = "Commit Staged", subtitle = "Commit staged Git changes"},
          history = {title = "History", subtitle = "Recent commits and their patches"},
          pr = {title = "Pull Requests", subtitle = "GitHub PR status, checks, and comments"},
@@ -1240,7 +1303,7 @@ index 3237f76..2e3ef8c 100644
          subagents = {title = "Subagents", subtitle = "Active and recent subagent runs"},
          scripts = {title = "Project Scripts", subtitle = "Curated project commands"},
          servers = {title = "Servers & Views", subtitle = "Detected local dev servers and companions"},
-@@ -191,6 +205,7 @@ return function(options)
+@@ -191,6 +209,7 @@ return function(options)
      local EXPANDABLE_META = {
          pr = {title = "Pull Requests", subtitle = "Expand PR status rows by default"},
          history = {title = "History", subtitle = "Expand recent Git commits by default"},
@@ -1248,7 +1311,7 @@ index 3237f76..2e3ef8c 100644
          agents = {title = "Subagents", subtitle = "Expand subagents list by default"},
          scripts = {title = "Project Scripts", subtitle = "Expand project scripts by default"},
          servers = {title = "Servers", subtitle = "Expand local dev servers by default"},
-@@ -223,8 +238,8 @@ return function(options)
+@@ -223,8 +242,8 @@ return function(options)
          local installed_apps = type(data.installedApps) == "table" and data.installedApps or {}
          local editor_labels = type(data.editorLabels) == "table" and data.editorLabels or {}
          local agents = type(data.agents) == "table" and data.agents or {"claude", "codex", "opencode", "pi", "omp", "agy"}
@@ -1259,7 +1322,7 @@ index 3237f76..2e3ef8c 100644
          local native_ui_supported = data.nativeUiSupported ~= false
          local native_ui_reason = (type(data.nativeUiReason) == "string" and data.nativeUiReason ~= "")
              and data.nativeUiReason or "Requires Rex 1.1+"
-@@ -240,7 +255,7 @@ return function(options)
+@@ -240,7 +259,7 @@ return function(options)
              local current_ui_mode = prefs.uiMode or "native"
              local auto_set = to_set(prefs.autoShow)
              local entry_set = to_set(prefs.entries)
@@ -1268,7 +1331,7 @@ index 3237f76..2e3ef8c 100644
              local auto_count, entry_count, expanded_count = 0, 0, 0
              for _, a in ipairs(agents) do if auto_set[a] then auto_count = auto_count + 1 end end
              for _, e in ipairs(entries) do if entry_set[e] then entry_count = entry_count + 1 end end
-@@ -462,7 +477,7 @@ return function(options)
+@@ -462,7 +481,7 @@ return function(options)
                  })
                  if type(chosen) == "table" then
                      local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
@@ -1277,7 +1340,7 @@ index 3237f76..2e3ef8c 100644
                          timeout = 5,
                      })
                      if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.defaultExpanded = chosen end
-@@ -486,7 +501,7 @@ return function(options)
+@@ -486,7 +505,7 @@ return function(options)
                  })
                  if type(chosen) == "table" then
                      local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
@@ -1286,7 +1349,7 @@ index 3237f76..2e3ef8c 100644
                          timeout = 5,
                      })
                      if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.autoShow = chosen end
-@@ -510,7 +525,7 @@ return function(options)
+@@ -510,7 +529,7 @@ return function(options)
                  })
                  if type(chosen) == "table" then
                      local saved = exec_json(command("prefs", "--module", module, "--state-dir", state_dir, "--set"), {
@@ -1295,7 +1358,7 @@ index 3237f76..2e3ef8c 100644
                          timeout = 5,
                      })
                      if type(saved.preferences) == "table" then prefs = saved.preferences else prefs.entries = chosen end
-@@ -572,6 +587,23 @@ return function(options)
+@@ -572,6 +591,22 @@ return function(options)
          end
      end
  
@@ -1307,8 +1370,7 @@ index 3237f76..2e3ef8c 100644
 +            run = function(ctx)
 +                if not ctx.session_id or not ctx.block_id then error("Focus a Rex pane first.", 0) end
 +                if ctx.server ~= nil then
-+                    if options.remote_tool then return options.remote_tool(ctx, tab) end
-+                    return forward_remote(ctx, "rex_sidebar_" .. tab)
++                    return forward_remote(ctx, "rex_sidebar_" .. tab, tab)
 +                end
 +                send_panel_payload(ctx, {type = "toggle", tab = tab}, true)
 +                return {action = "toggle", tab = tab}
@@ -1429,6 +1491,31 @@ index 0551524..6bac28f 100644
 +    assert!(screen.contains("Design") && screen.contains("Keep both states"), "{screen}");
 +    assert!(!screen.contains("No changes"));
 +}
+diff --git a/workspace/native-panel/src/main.rs b/workspace/native-panel/src/main.rs
+index 3db8483..40ad0a2 100644
+--- a/workspace/native-panel/src/main.rs
++++ b/workspace/native-panel/src/main.rs
+@@ -280,6 +280,7 @@ fn watch_sources(path: &Path, events: Sender, queued: Arc<AtomicBool>) -> notify
+     let path = path.to_owned();
+     let mut watcher = notify::recommended_watcher(move |result: notify::Result<FileEvent>| {
+         let relevant = result.as_ref().map_or(true, |event| {
++            if event.kind.is_access() { return false; }
+             event.paths.is_empty() || event.paths.iter().any(|p| {
+                 p == &path || p == &watched || p.file_name() == path.file_name()
+             })
+@@ -348,7 +349,11 @@ fn run(kind: Kind, root: &Path, mode: Option<Mode>, helper_args: Vec<OsString>)
+     });
+     let mut last_error = String::new();
+     let mut closing = false;
+-    if read_snapshot(&mut snapshot, &mut view, &mut last_error).1 { return Ok(()); }
++    if read_snapshot(&mut snapshot, &mut view, &mut last_error).1 {
++        if !matches!(kind, Kind::Panel) { return Ok(()); }
++        // The new pane can start before the controller replaces the previous closed view.
++        snapshot.version = None;
++    }
+     let mut reconcile_at = Instant::now() + SNAPSHOT_INTERVAL;
+     screen.0.draw(|frame| view.draw(frame))?;
+     loop {
 diff --git a/workspace/native-panel/src/panel.rs b/workspace/native-panel/src/panel.rs
 index 307ede3..70c2c75 100644
 --- a/workspace/native-panel/src/panel.rs
@@ -2606,7 +2693,7 @@ index 0000000..f19bcb2
 +        raise OpenSpecError(output.splitlines()[-1] if output else "openspec archive failed")
 +    return "Archived " + name
 diff --git a/workspace/project.py b/workspace/project.py
-index 81ebe09..ca905ae 100644
+index 81ebe09..903bc64 100644
 --- a/workspace/project.py
 +++ b/workspace/project.py
 @@ -44,6 +44,12 @@ except ImportError:
@@ -2640,11 +2727,17 @@ index 81ebe09..ca905ae 100644
              index += 1
      return result
  
-@@ -352,7 +360,27 @@ class ProjectState:
+@@ -352,7 +360,33 @@ class ProjectState:
                      return repo
          return None
  
 +    def _shell_cwd(self):
++        if os.uname().sysname == "Linux":
++            try:
++                cwd = os.readlink(f"/proc/{self.omp_pid}/cwd")
++                return cwd if os.path.isdir(cwd) else None
++            except OSError:
++                return None
 +        lsof = "/usr/sbin/lsof" if os.access("/usr/sbin/lsof", os.X_OK) else "lsof"
 +        try:
 +            result = self._run([lsof, "-nPw", "-a", "-p", str(self.omp_pid), "-d", "cwd", "-Fn"],
@@ -2668,7 +2761,7 @@ index 81ebe09..ca905ae 100644
          if self.cwd != self._initial_cwd and os.path.isdir(self._initial_cwd):
              self._set_cwd(self._initial_cwd)
              return True
-@@ -458,11 +486,70 @@ class ProjectState:
+@@ -458,11 +492,70 @@ class ProjectState:
          self._file_counts[relative] = (stamp, counts)
          return counts
  
@@ -2741,7 +2834,7 @@ index 81ebe09..ca905ae 100644
          raw = self._git("diff", "--numstat", "-z", "--find-renames", "--no-ext-diff",
                          "--no-textconv", baseline, "--", cwd=self.root).stdout
          entries = _numstat(raw)
-@@ -488,6 +575,8 @@ class ProjectState:
+@@ -488,6 +581,8 @@ class ProjectState:
                     "removed": sum(e["removed"] for e in entries), "files": len({e["path"] for e in entries}),
                     "staged": sum(code[0] not in (" ", "?") for code in status.values()),
                     "reference": "HEAD", "headExists": exists,
@@ -2750,7 +2843,23 @@ index 81ebe09..ca905ae 100644
                     "entries": [{k: _text(v) if isinstance(v, str) else v for k, v in e.items()} for e in entries]}
          if errors:
              changes["incomplete"] = True
-@@ -1545,7 +1634,7 @@ class ProjectState:
+@@ -535,9 +630,13 @@ class ProjectState:
+             common = os.fsdecode(self._git("rev-parse", "--git-common-dir").stdout.rstrip(b"\n"))
+             common = os.path.realpath(os.path.join(self.cwd, common))
+             self.project_key = "git-" + _identity(common)
+-            listing = self._git("worktree", "list", "--porcelain", "-z").stdout
++            listing = self._git("worktree", "list", "--porcelain", "-z", allowed=(0, 129))
++            if listing.returncode == 129:  # Git 2.34 on Ubuntu 22.04 lacks -z.
++                fields = self._git("worktree", "list", "--porcelain").stdout.split(b"\n")
++            else:
++                fields = listing.stdout.split(b"\0")
+             self._worktrees = [os.path.realpath(os.fsdecode(field[9:]))
+-                               for field in listing.split(b"\0") if field.startswith(b"worktree ")]
++                               for field in fields if field.startswith(b"worktree ")]
+             self._worktrees = list(dict.fromkeys([self.root, *self._worktrees]))
+         else:
+             self.project_key = "dir-" + _identity(self.cwd)
+@@ -1545,7 +1644,7 @@ class ProjectState:
              self._run(editor[2])
              return "已打开 " + editor[1]
  
@@ -2759,7 +2868,7 @@ index 81ebe09..ca905ae 100644
          if not isinstance(message, str) or not message.strip() or "\0" in message or len(message) > 65536:
              raise ProjectError("提交信息不能为空、含 NUL 或超过 65536 字符")
          with self._lock:
-@@ -1553,8 +1642,11 @@ class ProjectState:
+@@ -1553,8 +1652,11 @@ class ProjectState:
                  raise ProjectError("项目观察已关闭")
              if not os.path.isdir(self.cwd) and not self._reconcile_cwd():
                  raise ProjectError("工作目录不存在: " + _text(self.cwd))
@@ -2771,7 +2880,7 @@ index 81ebe09..ca905ae 100644
              baseline, _ = self._baseline()
              staged = self._git("diff", "--cached", "--quiet", "--no-ext-diff", baseline, "--", allowed=(0, 1))
              if staged.returncode == 0:
-@@ -1564,6 +1656,38 @@ class ProjectState:
+@@ -1564,6 +1666,38 @@ class ProjectState:
              result = self._git("commit", "--file=-", input=message.encode("utf-8"), timeout=120)
              return _text(result.stdout.decode("utf-8", "replace").strip()) or "提交完成"
  
@@ -2810,7 +2919,7 @@ index 81ebe09..ca905ae 100644
      def diff(self):
          if not os.path.isdir(self.cwd) and not self._reconcile_cwd():
              raise ProjectError("工作目录不存在: " + _text(self.cwd))
-@@ -1725,7 +1849,7 @@ class ProjectState:
+@@ -1725,7 +1859,7 @@ class ProjectState:
          return result
  
      def _lsof(self, pids, *arguments):
@@ -2819,7 +2928,7 @@ index 81ebe09..ca905ae 100644
          if result.returncode == 1 and result.stderr.strip():
              raise ProjectError(_text(result.stderr.decode("utf-8", "replace").strip()))
          return result.stdout.decode("utf-8", "replace")
-@@ -1774,7 +1898,7 @@ class ProjectState:
+@@ -1774,7 +1908,7 @@ class ProjectState:
          with _lsof_cache_guard:
              if _lsof_listeners_cache["by_pid"] is not None and now < _lsof_listeners_cache["expires_at"]:
                  return _lsof_listeners_cache["by_pid"]
@@ -2828,7 +2937,7 @@ index 81ebe09..ca905ae 100644
          if raw.returncode == 1 and raw.stderr.strip():
              raise ProjectError(_text(raw.stderr.decode("utf-8", "replace").strip()))
          by_pid = {}
-@@ -2841,6 +2965,10 @@ class ProjectState:
+@@ -2841,6 +2975,10 @@ class ProjectState:
          dotgit = root / ".git"
          paths = {root, Path(self.cwd), dotgit, self.config.parent, self.config}
          paths.update(self.agy_watch_paths())
@@ -2839,7 +2948,7 @@ index 81ebe09..ca905ae 100644
          gitdir = dotgit
          try:
              if dotgit.is_file():
-@@ -2967,6 +3095,13 @@ class ProjectState:
+@@ -2967,6 +3105,13 @@ class ProjectState:
          else:
              snapshot["cwdMissing"] = True
              errors.append("工作目录不存在: " + _text(self.cwd))

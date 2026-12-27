@@ -1,4 +1,20 @@
-# Rex on macOS
+# Rex on macOS and Linux
+
+## Linux host
+
+Install the Rex CLI on the Linux host and start its local server. From the repository root, run the following as the account that owns the Rex session.
+
+```bash
+bash scripts/ubuntu/30_dotfiles.sh
+bash scripts/ubuntu/37_rex_sidebar.sh
+rex actions --json | jq -r '.actions[].name' | grep '^rex_sidebar_'
+```
+
+The first command links the Rex configuration and backs up conflicts. Ubuntu bootstrap runs this step unless `WITH_REX=0`. The second command builds the [right sidebar](#right-sidebar) and reloads Rex. The last command uses jq to check that the server offers `rex_sidebar_git` and `rex_sidebar_openspec`. Linux uses the terminal panel and reads the current user's foreground process and shell directory through `/proc`. No graphical desktop is required.
+
+When connecting from a Mac, update this checkout on **both hosts**. Run `bash scripts/mac/37_rex_sidebar.sh` on the Mac too. Older Mac builds always open the standalone tools for remote panes.
+
+## macOS setup
 
 This profile follows the Herdr Desktop `main-agent-ids` shortcuts. Herdr and its sessions stay in place. Run these commands from the repository root with Rex open on the same Mac.
 
@@ -63,7 +79,7 @@ Focus a coding agent pane such as Claude Code or Codex, or a plain shell, then p
 
 The sidebar always takes the right edge of the whole Rex window, beside every pane, and slides in from the right. If a pane is zoomed, opening the sidebar restores the layout first. Each window has at most one sidebar. While it is open, it follows the focused agent pane: focusing another agent pane, switching to a tab with one, or moving the agent pane to another tab moves the sidebar to that pane's project. Within a tab the sidebar is replaced in place, keeping its width and tab, so the other panes do not resize. Focusing a shell that has not opened the sidebar yet, or a zoomed pane, leaves it in place. When Rex evens out the columns, the sidebar returns to its width.
 
-The tabs stay above the project and branch while the details scroll. In remote sessions, **g** and **o** use Lazygit and `openspec view` on the remote host. Rex 1.1 or later also supports an optional keyboard-only native block.
+The tabs stay above the project and branch while the details scroll. In remote sessions, **g** and **o** request the sidebar on the host that owns the pane. If the host lacks the requested sidebar action, the shortcuts fall back to Lazygit and `openspec view` there. Rex 1.1 or later also supports an optional keyboard-only native block.
 
 ### Git
 

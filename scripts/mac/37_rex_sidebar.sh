@@ -11,7 +11,7 @@ PREFIX="${DATA}/rex-sidebar"
 REV=5a131a48fc8c8fa46a3127a44341dfb9880dcfb4 # rex-sidebar main, 2026-12-25
 PATCH="${ROOT_DIR}/config/rex/workstation/rex-sidebar.patch"
 MODE="${1:-install}"
-[[ "${MODE}" == "install" || "${MODE}" == "--test" ]] || die "Usage: bash scripts/mac/37_rex_sidebar.sh [--test]"
+[[ "${MODE}" == "install" || "${MODE}" == "--test" ]] || die "Usage: bash $0 [--test]"
 if is_dry_run; then
   if [[ "${MODE}" == "--test" ]]; then
     log "DRY_RUN: would test Rex Sidebar ${REV:0:7} in a temporary directory"
@@ -24,7 +24,6 @@ fi
 need_cmd git
 need_cmd cargo
 need_cmd python3
-need_cmd shasum
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Rex Sidebar needs Python 3.9 or newer"
 
 prepare_source() {
@@ -55,7 +54,7 @@ if [[ "${MODE}" == "--test" ]]; then
   exit 0
 fi
 
-STAMP="${REV} $(shasum -a 256 "${PATCH}" | cut -d' ' -f1)"
+STAMP="${REV} $(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "${PATCH}")"
 MODULE="${PREFIX}/workspace"
 ensure_dir "${DATA}"
 [[ ! -L "${PREFIX}" ]] || die "Expected a directory at ${PREFIX}, not a link"

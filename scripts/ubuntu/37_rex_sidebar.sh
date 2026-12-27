@@ -1,0 +1,1 @@
+../mac/37_rex_sidebar.sh

@@ -276,7 +276,7 @@ action("help", "Ctrl+Q shortcuts", function()
   }
 end)
 
--- Remote panes keep the host's CLI tools, even with a local sidebar installed.
+-- Fall back to the host's CLI tools when it lacks the requested sidebar action.
 return function(ctx, tab)
   local name = tab == "git" and "changes" or "openspec"
   return toggle(ctx, name, panels[name])

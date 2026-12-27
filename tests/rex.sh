@@ -22,9 +22,12 @@ herdr_only_plan="$(WITH_HERDR=1 WITH_REX=0 DRY_RUN=1 bash scripts/mac/30_dotfile
 [[ "${herdr_only_plan}" == *"/herdr/config.toml"* ]] || die "Rex opt-out disabled Herdr"
 [[ "${herdr_only_plan}" != *"/rex/init.lua"* && "${herdr_only_plan}" != *"/rex/workstation"* ]] || die "Rex opt-out still links Rex configuration"
 [[ ! -e "${XDG_CONFIG_HOME}" ]] || die "Dry run wrote files"
+[[ "$(WITH_REX=0 bash scripts/ubuntu/30_dotfiles.sh)" != *"/rex/"* ]] || die "Ubuntu ignored WITH_REX=0"
+[[ "$(DRY_RUN=1 bash scripts/ubuntu/37_rex_sidebar.sh)" == *"would build Rex Sidebar"* ]]
 ensure_dir "${XDG_CONFIG_HOME}/rex"
 ln -s "${ROOT_DIR}/README.md" "${XDG_CONFIG_HOME}/rex/init.lua"
-bash scripts/mac/31_rex.sh
+bash scripts/ubuntu/30_dotfiles.sh
+[[ "$(readlink "${XDG_CONFIG_HOME}/rex/init.lua")" == "${ROOT_DIR}/config/rex/init.lua" ]]
 bash scripts/mac/31_rex.sh
 [[ "$(readlink "${XDG_CONFIG_HOME}/rex/init.lua")" == "${ROOT_DIR}/config/rex/init.lua" ]]
 [[ "$(readlink "${XDG_CONFIG_HOME}/rex/workstation")" == "${ROOT_DIR}/config/rex/workstation" ]]
