@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "$*" == *"-f"* || "$*" == *"-F"* ]] || ! command -v logo-ls >/dev/null 2>&1; then
+# An incompatible binary can be on PATH. Probe it separately so listing errors still reach the caller.
+if [[ "$*" == *"-f"* || "$*" == *"-F"* ]] ||
+  ! command -v logo-ls >/dev/null 2>&1 ||
+  ! logo-ls --version >/dev/null 2>&1; then
   exec /bin/ls "$@"
 fi
 exec logo-ls "$@"

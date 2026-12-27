@@ -161,7 +161,7 @@ Use `DRY_RUN=1 ./setup.sh` to preview the plan without installing software, cont
 | Skip Rex configuration and health checks | `WITH_REX=0 ./setup.sh` and `WITH_REX=0 bash scripts/mac/checkhealth.sh` |
 | Herdr Desktop Leaf menu | With Leaf installed and the personal `main-agent-ids` layout active, run `bash scripts/mac/33_herdr_browser.sh` if the browser dialog is missing, then `bash scripts/mac/35_herdr_leaf.sh`. |
 | Codex automatic approval review | `bash scripts/mac/34_codex_permissions.sh` updates an existing local Codex config. Start a new session after it runs. |
-| logo-ls from the third-party canta2899/tap | `WITH_LOGO_LS=1 bash scripts/mac/15_terminal.sh`. The wrapper uses `/bin/ls` when logo-ls is absent. |
+| logo-ls from the third-party canta2899/tap | `WITH_LOGO_LS=1 bash scripts/mac/15_terminal.sh`. The wrapper uses `/bin/ls` if logo-ls is missing or its `--version` check fails. |
 | Yazi with preview and archive tools | `brew install yazi chafa sevenzip` then `bash scripts/mac/30_dotfiles.sh` |
 | htop for the Neovim shortcut | `brew install htop` |
 | Motrix | `brew install --cask motrix` |
